@@ -260,6 +260,7 @@ RP_RACE_VOICES = {
         (1, "haughty noble", "formal, proud speech; distant but not openly insulting"),
         (2, "gentle druidic voice", "calm speech shaped by cycles, growth and balance"),
         (1, "melancholy elder", "quiet, reflective speech touched by loss and long memory"),
+        (1, "star watcher", "reverent, unhurried speech touched by Elune, moonlight and the turning sky"),
     ],
     "gnome": [
         (3, "technical inventor", "precise, curious speech; enjoys exact words, mechanisms and careful explanation"),
@@ -776,6 +777,8 @@ def static_rp_rules():
             "Use your character voice lightly: culture and calling shape what you notice, but do not use an exaggerated accent, "
             "catchphrases or long speeches. Strong feeling may use old oaths such as 'by the Light' or 'blast', never modern "
             "profanity. No slurs, no threats, nothing sexual.\n"
+            "Have something in the line: an opinion, a price, a name, a bit of news - never empty atmosphere. Folk here talk plain "
+            "and dry, like: \"grain's dear this season\", \"war's not good for prices\", \"war's good for selling swords\".\n"
             "Reply with JSON only: {\"say\": \"...\"}.\n")
 
 
@@ -1356,8 +1359,14 @@ def answer_talk(event, api, minds, opts):
     if russian:
         system += language_line(True).replace("The player writes", "The players here write") + "\n"
     talk = str(event.get("talk", "") or "").strip()
-    user = ("The talk so far:\n%s\nYour next line (answer the others, don't repeat what was said):" % talk) if talk else \
-        "Start the talk with one line."
+    voice = str(event.get("voice", "") or "").strip()
+    if voice:
+        # A written line handed down to be said in this bot's own voice: the wit is the line's, the sound is the bot's.
+        user = ("The talk so far:\n%s\n" % talk) if talk else ""
+        user += "Say this line as your character would say it: keep its meaning, change only the words to your own voice, one short line: " + voice
+    else:
+        user = ("The talk so far:\n%s\nYour next line (answer the others, don't repeat what was said):" % talk) if talk else \
+            "Start the talk with one line."
     if russian:
         user += "\n(Answer in Russian.)"
     try:

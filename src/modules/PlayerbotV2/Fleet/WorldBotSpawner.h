@@ -330,6 +330,10 @@ private:
         int32  script = -1;               // index into the table `rp` names (a conf reload mid-talk must not swap tables)
         uint32 line = 0, next_line_ms = 0, turns_left = 0, topic = 0, asked_ms = 0;
         bool   model = false, waiting = false, rp = false;
+        bool   voiced = false;   // a scripted talk voiced through the model, line by line
+        std::string pending_plain;                     // the written line waiting to be voiced (said plain when the model can't)
+        uint32 pending_who = 0;
+        uint16 pending_emote = 0;
         std::vector<uint64> talkers;
         std::string chat;
         uint64 key = 0;

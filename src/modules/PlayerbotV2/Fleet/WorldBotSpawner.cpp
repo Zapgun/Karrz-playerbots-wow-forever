@@ -2649,6 +2649,7 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
             auto const end_talk = [&]()
             {
                 r.script = -1; r.model = false; r.waiting = false; r.rp = false; r.chat.clear();
+                r.voiced = false; r.pending_plain.clear();
                 r.next_line_ms = now_ms + cfg.talk_gap_ms + urand(0, cfg.talk_gap_ms / 2u);
             };
             auto const emote = [&](Player* p, uint16 e)
@@ -2707,7 +2708,9 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                     for (Player* p : arrived) r.talkers.push_back(p->GetGUID().GetCounter());
                     for (std::size_t i = r.talkers.size(); i > 1; --i) std::swap(r.talkers[i - 1], r.talkers[urand(0, uint32(i - 1))]);
                     r.talkers.resize(std::min<std::size_t>(r.talkers.size(), urand(2, 3)));
-                    if (cfg.use_chat_model && BotChatModel::SayOn())
+                    bool const model_on = cfg.use_chat_model && BotChatModel::SayOn();
+                    bool const want_script = cfg.rp_talk && cfg.script_share && urand(0, 99) < cfg.script_share;
+                    if (model_on && !want_script)
                     {
                         r.model = true; r.waiting = false; r.chat.clear();
                         r.turns_left = 3u + urand(0, 3);
@@ -2717,7 +2720,13 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         r.key = (uint64(0x6A7Bu) << 48) | (++gather_seq_ & 0xFFFFFFFFFFFFull);
                     }
                     else
+                    {
                         start_script();
+                        // The written exchange voiced through the model, line by line; plain lines when it can't keep up.
+                        r.voiced = model_on && cfg.rp_talk && r.script >= 0;
+                        if (r.voiced)
+                            r.key = (uint64(0x6A7Bu) << 48) | (++gather_seq_ & 0xFFFFFFFFFFFFull);
+                    }
                 }
             }
 
@@ -2823,6 +2832,7 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         {
                             r.model = false;   // the model is busy or over its cap: this talk is a script instead
                             start_script();
+                            r.voiced = cfg.rp_talk && r.script >= 0;
                         }
                         else
                             end_talk();
@@ -2830,14 +2840,46 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                 }
             }
 
-            if (!r.model && r.script >= 0 && now_ms >= r.next_line_ms)
+            // A voiced script line came back, or its wait timed out (the written line is said plain then, its late copy skipped).
+            if (!r.model && r.voiced && r.script >= 0)
+            {
+                Script const& vsc = (r.rp ? RpScripts() : Scripts())[std::size_t(r.script)];
+                for (auto const& [name, line] : BotChatModel::TakeSaid(r.key))
+                {
+                    if (!r.waiting) continue;   // a late voiced copy of a line already said plain
+                    r.chat += name + ": " + line + "\n";
+                    if (Player* vp = r.pending_who < r.talkers.size() ? find(r.talkers[r.pending_who]) : nullptr)
+                        emote(vp, r.pending_emote);
+                    ++r.line;
+                    r.waiting = false;
+                    r.next_line_ms = now_ms + LinePause(line.size(), urand(0, 0xFFFF));
+                    if (r.line >= vsc.lines.size())
+                        end_talk();
+                }
+                if (r.waiting && getMSTimeDiff(r.asked_ms, now_ms) > 10000u)
+                {
+                    if (Player* vp = r.pending_who < r.talkers.size() ? find(r.talkers[r.pending_who]) : nullptr)
+                    {
+                        emote(vp, r.pending_emote);
+                        r.chat += vp->GetName() + std::string(": ") + r.pending_plain + "\n";
+                        GatherSay(vp->GetGUID().GetCounter(), std::move(r.pending_plain));
+                    }
+                    ++r.line;
+                    r.waiting = false;
+                    r.next_line_ms = now_ms + LinePause(60, urand(0, 0xFFFF));
+                    if (r.line >= vsc.lines.size())
+                        end_talk();
+                }
+            }
+
+            if (!r.model && r.script >= 0 && !r.waiting && now_ms >= r.next_line_ms)
             {
                 Script const& sc = (r.rp ? RpScripts() : Scripts())[std::size_t(r.script)];
                 if (r.line >= sc.lines.size())
                     end_talk();
                 else
                 {
-                    Line const& ln = sc.lines[r.line++];
+                    Line const& ln = sc.lines[r.line];
                     Player* sp = ln.who < r.talkers.size() ? find(r.talkers[ln.who]) : nullptr;
                     if (!sp)
                         end_talk();   // a talker left: the rest of the exchange would not make sense
@@ -2871,11 +2913,31 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         }
                         else
                             text = Fill(ln.text, city.name, GatherZoneName(sp->GetZoneId()), names);
-                        emote(sp, ln.emote);
-                        r.next_line_ms = now_ms + LinePause(text.size(), urand(0, 0xFFFF));
-                        GatherSay(sp->GetGUID().GetCounter(), std::move(text));
-                        if (r.line >= sc.lines.size())
-                            end_talk();
+                        bool voiced_asked = false;
+                        if (r.voiced)
+                        {
+                            // The written line said in this bot's own voice: the wit is the line's, the sound is the bot's.
+                            std::string sys = "You are " + sp->GetName() + ", a level " + std::to_string(sp->GetLevel()) + " ";
+                            if (char const* race = GatherRaceName(sp->GetRace()); *race) sys += std::string(race) + " ";
+                            sys += GatherClassName(sp->GetClass());
+                            sys += std::string(" of the ") + (city.alliance ? "Alliance" : "Horde")
+                                + ", a citizen of Azeroth, talking in /say with the others.";
+                            if (BotChatModel::AskSay(sp, sys, r.chat, r.key, cfg.model_per_minute, cfg.rp_talk, text))
+                            {
+                                voiced_asked = true;
+                                r.waiting = true; r.asked_ms = now_ms;
+                                r.pending_plain = text; r.pending_who = uint32(ln.who); r.pending_emote = ln.emote;
+                            }
+                        }
+                        if (!voiced_asked)
+                        {
+                            emote(sp, ln.emote);
+                            r.next_line_ms = now_ms + LinePause(text.size(), urand(0, 0xFFFF));
+                            GatherSay(sp->GetGUID().GetCounter(), std::move(text));
+                            ++r.line;
+                            if (r.line >= sc.lines.size())
+                                end_talk();
+                        }
                     }
                 }
             }

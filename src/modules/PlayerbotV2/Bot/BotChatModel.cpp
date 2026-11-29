@@ -330,12 +330,12 @@ bool BotChatModel::SayOn()
     return BotBridge::TalkOn() || (Services::Config().chat_model().enable && !IsDown());
 }
 
-bool BotChatModel::AskSay(Player* bot, std::string const& system, std::string const& chat, uint64 key, uint32 per_minute, bool rp)
+bool BotChatModel::AskSay(Player* bot, std::string const& system, std::string const& chat, uint64 key, uint32 per_minute, bool rp, std::string const& voice)
 {
     // With a program answering the chat (Playerbot.Bridge.Talk), it writes the bots' talk too: one model for all of it, never the
     // built-in one loaded next to it on the same graphics card.
     if (BotBridge::TalkOn())
-        return BotBridge::AskTalk(bot, system, chat, key, per_minute, rp);
+        return BotBridge::AskTalk(bot, system, chat, key, per_minute, rp, voice);
     auto const& cfg = Services::Config().chat_model();
     if (!cfg.enable || !bot || IsDown())
         return false;

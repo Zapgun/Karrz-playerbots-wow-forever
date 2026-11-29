@@ -515,6 +515,10 @@ Playerbot.World.Gathering.CityChats = 3
 # outside Stormwind) instead of players chatting about the game - the written talks come from a role-play set gated on the talkers'
 # races, the weather and the time of day, and the chat model / bot bridge is asked for in-character lines the same way.
 Playerbot.World.Gathering.TalkStyle = players
+# TalkScriptedShare: with TalkStyle = rp and the chat model / bot bridge answering, how many of the talks voice a written exchange
+# through the bots' own characters (each written line said in the speaking bot's voice, a plain written line when the model is busy)
+# instead of improvising freely. 0 = all improvised, 100 = all written.
+Playerbot.World.Gathering.TalkScriptedShare = 50
 
 # How many other players may stand within 40 yards of a world bot working a quest objective before it gives that objective up for 15
 # minutes and takes another quest (real players and their companions keep their place first, then world bots by id). Keeps a popular mob
