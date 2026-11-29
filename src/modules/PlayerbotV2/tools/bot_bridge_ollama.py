@@ -1346,7 +1346,7 @@ def answer_talk(event, api, minds, opts):
         picked = []
         if len(parts) > 1:
             # Not every line carries the flavor: sometimes normal speech, sometimes one factor, sometimes several.
-            if random.random() >= 0.25:
+            if random.random() >= 0.5:
                 picked = [pt for pt in parts if random.random() < 0.65] or [random.choice(parts)]
         elif parts:
             picked = parts
