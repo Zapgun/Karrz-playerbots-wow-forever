@@ -519,6 +519,9 @@ Playerbot.World.Gathering.TalkStyle = players
 # through the bots' own characters (each written line said in the speaking bot's voice, a plain written line when the model is busy)
 # instead of improvising freely. 0 = all improvised, 100 = all written.
 Playerbot.World.Gathering.TalkScriptedShare = 50
+# TalkVoicePercent: in a voiced talk, how many of the lines the model actually re-voices; the rest are said as written. A dwarf
+# whose every line is stone and lad sounds like an impersonator - the character should season the line, not marinade it.
+Playerbot.World.Gathering.TalkVoicePercent = 30
 
 # How many other players may stand within 40 yards of a world bot working a quest objective before it gives that objective up for 15
 # minutes and takes another quest (real players and their companions keep their place first, then world bots by id). Keeps a popular mob

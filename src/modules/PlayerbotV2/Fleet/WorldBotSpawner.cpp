@@ -2914,7 +2914,7 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         else
                             text = Fill(ln.text, city.name, GatherZoneName(sp->GetZoneId()), names);
                         bool voiced_asked = false;
-                        if (r.voiced)
+                        if (r.voiced && urand(0, 99) < cfg.voice_percent)   // not every line: mannerisms season, they don't marinade
                         {
                             // The written line said in this bot's own voice: the wit is the line's, the sound is the bot's.
                             std::string sys = "You are " + sp->GetName() + ", a level " + std::to_string(sp->GetLevel()) + " ";
