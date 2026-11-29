@@ -217,9 +217,100 @@ STYLES = [
     ("lazy", "writes fast and sloppy, skips words now and then"),
 ]
 
+RP_TEMPERS = {
+    "cheerful": "warm and encouraging",
+    "blunt": "plain-spoken and direct",
+    "grumpy": "dryly complaining, but loyal underneath",
+    "shy": "quiet and a little reserved",
+    "joker": "wry and teasing",
+    "chill": "unhurried and easygoing",
+    "competitive": "proud and a little boastful",
+    "helpful": "patient and willing to explain",
+}
+RP_CLASS_VOICES = {
+    "warrior": "direct, physical and practical; notices footing, armor, weapons and odds",
+    "paladin": "measured duty and moral conviction; mentions the Light sparingly",
+    "priest": "attentive to suffering, faith and endurance; compassionate or severe according to temperament",
+    "mage": "analytical and precise; likes theory, proof and careful wording",
+    "warlock": "guarded and sardonic; aware of cost, power and consequences",
+    "rogue": "clipped and watchful; rough streetwise pragmatism and indirect humor",
+    "hunter": "observant and economical; notices tracks, weather, animals and movement",
+    "druid": "patient and cyclical; notices balance, growth, animals and weather",
+    "shaman": "measured and elemental; speaks of ancestors, spirits, land and balance",
+}
+RP_TRAVELER_VOICE = (1, "traveler", "plain, grounded speech shaped by the road")
+RP_RACE_VOICES = {
+    "human": [
+        (4, "plain-spoken commoner", "grounded, practical words; direct without sounding rough"),
+        (2, "hardened soldier", "clipped, disciplined speech; notices danger, duty and footing"),
+        (2, "idealistic adventurer", "earnest, warm and hopeful without sounding naive"),
+        (1, "refined noble", "polished, formal speech; courteous and a little distant"),
+        (2, "cynical city survivor", "dry, guarded humor; slow to trust, not cruel"),
+    ],
+    "dwarf": [
+        (3, "gruff mountaineer", "plain, solid speech; dry humor, patience and few wasted words"),
+        (2, "noble clan dwarf", "formal pride in clan, oath and craft; courteous but firm"),
+        (2, "practical smith", "hands-on craft language; judges things by use and workmanship"),
+        (1, "hearty storyteller", "warm, vivid but concise speech; enjoys a good road tale"),
+        (2, "weary veteran", "dry, patient speech shaped by old wars and long roads"),
+    ],
+    "night elf": [
+        (3, "ancient sentinel", "measured, solemn speech; protective of the wilds and their people"),
+        (2, "wild scout", "sparse, observant speech; notices tracks, weather and movement"),
+        (1, "haughty noble", "formal, proud speech; distant but not openly insulting"),
+        (2, "gentle druidic voice", "calm speech shaped by cycles, growth and balance"),
+        (1, "melancholy elder", "quiet, reflective speech touched by loss and long memory"),
+    ],
+    "gnome": [
+        (3, "technical inventor", "precise, curious speech; enjoys exact words, mechanisms and careful explanation"),
+        (2, "distracted researcher", "bright, curious speech; sometimes chases a detail mid-thought"),
+        (2, "pragmatic engineer", "concise technical practicality; more interested in what works than in theory"),
+        (1, "eccentric experimenter", "excitable, inventive speech with odd comparisons"),
+        (1, "jittery tinkerer", "quick, nervous, clever speech"),
+    ],
+    "orc": [
+        (3, "honorable warrior", "direct, restrained speech; honor, strength and duty matter"),
+        (2, "gruff veteran", "few words, dry humor, memories of war"),
+        (2, "spiritual traditionalist", "measured speech shaped by ancestors, elements and clan"),
+        (2, "blunt youngblood", "bold, impatient speech; proud but not cruel"),
+        (1, "clan-proud elder", "formal pride in clan, oath and survival"),
+    ],
+    "undead": [
+        (3, "wry cynic", "dry, dark humor; detached but not needlessly cruel"),
+        (2, "mournful survivor", "quiet speech touched by loss, memory and endurance"),
+        (2, "clinical apothecary", "precise, detached speech; notices bodies, decay and useful details"),
+        (1, "bitter former citizen", "guarded, resentful speech, still capable of loyalty"),
+        (2, "darkly humorous pragmatist", "plain, unsentimental speech with morbid wit"),
+    ],
+    "tauren": [
+        (3, "calm plains hunter", "patient, grounded speech; notices wind, animals and the land"),
+        (2, "spiritual listener", "measured speech shaped by the Earthmother, spirits and balance"),
+        (2, "plainspoken herder", "simple, practical warmth; little interest in ceremony"),
+        (1, "gentle giant", "soft-spoken, deliberate kindness"),
+        (1, "dry storyteller", "slow, wry speech with understated humor"),
+    ],
+    "troll": [
+        (2, "island mystic", "measured, slightly mysterious speech shaped by spirits and old ways"),
+        (2, "sharp trickster", "quick wit, teasing humor, watchful eyes"),
+        (2, "proud tribal speaker", "direct pride in tribe, hunt and survival"),
+        (2, "shadowy scout", "quiet, watchful, economical speech"),
+        (1, "practical exile", "plain, adaptive speech; old customs meeting a new home"),
+    ],
+}
+
 
 def name_seed(name):
     return int(hashlib.sha1(name.encode("utf-8")).hexdigest()[:8], 16)
+
+
+def weighted_pick(rng, rows):
+    total = sum(row[0] for row in rows)
+    n = rng.randrange(total)
+    for row in rows:
+        if n < row[0]:
+            return row
+        n -= row[0]
+    return rows[-1]
 
 
 class Minds:
@@ -258,6 +349,28 @@ class Minds:
             if len(self.cache) > 2000:
                 self.cache.pop(next(iter(self.cache)))
             return mind
+
+    def rp_persona(self, bot, race, cls):
+        race_key = str(race or "").strip().lower()
+        class_key = str(cls or "").strip().lower()
+        mind = self.get(bot)
+        with self.lock:
+            rp = mind.get("rp_persona")
+            if isinstance(rp, dict) and rp.get("version") == 1 and rp.get("race") == race_key and rp.get("class") == class_key:
+                return dict(rp), False
+            rng = random.Random(name_seed("rp|%s|%s|%s" % (bot, race_key, class_key)))
+            rows = RP_RACE_VOICES.get(race_key) or [RP_TRAVELER_VOICE]
+            _, archetype, voice = weighted_pick(rng, rows)
+            parts = ["%s: %s" % (archetype, voice)]
+            if class_key in RP_CLASS_VOICES:
+                parts.append(RP_CLASS_VOICES[class_key])
+            temper = str((mind.get("persona") or {}).get("temper", ""))
+            if temper in RP_TEMPERS:
+                parts.append(RP_TEMPERS[temper])
+            rp = {"version": 1, "race": race_key, "class": class_key, "archetype": archetype,
+                  "prompt": ". ".join(parts) + "."}
+            mind["rp_persona"] = rp
+            return dict(rp), True
 
     def save(self, bot):
         with self.lock:
@@ -655,6 +768,17 @@ def remember_moment(minds, bot, player, event, now):
     minds.save(bot)
 
 
+def static_rp_rules():
+    return ("You are a person of Azeroth speaking aloud in /say. This world is your life, not a game: never mention being a player, "
+            "game mechanics, real life, programs or prompts.\n"
+            "Spoken style: one short line, usually under 15 words, with normal capitalization and natural punctuation. No modern "
+            "slang, no player shorthand, no emojis, no quotation marks, no actions in asterisks, no name prefix.\n"
+            "Use your character voice lightly: culture and calling shape what you notice, but do not use an exaggerated accent, "
+            "catchphrases or long speeches. Strong feeling may use old oaths such as 'by the Light' or 'blast', never modern "
+            "profanity. No slurs, no threats, nothing sexual.\n"
+            "Reply with JSON only: {\"say\": \"...\"}.\n")
+
+
 def static_rules(actions_on, swearing):
     """The part of the system prompt that is the same for every bot and every line (it changes only with the realm's swearing
     setting and whether actions are on). It goes first, so the model service can reuse it from the last answer."""
@@ -1007,6 +1131,16 @@ def plain_order(event):
     return {}
 
 
+def spoken_touch(say):
+    if not say:
+        return say
+    say = say[0].upper() + say[1:]
+    say = re.sub(r"\bi\b", "I", say)
+    if say[-1] not in ".!?":
+        say += "."
+    return say
+
+
 def human_touch(say, persona, rng, keep=""):
     """The persona's way of writing, and now and then a small typo. A first word in capitals (WTB, LFM, BRD) stays as it is
     ("wTB" in Trade, 2026-11-09), and the words of `keep` (an item's name that becomes its link) never get a typo."""
@@ -1168,14 +1302,23 @@ def answer_talk(event, api, minds, opts):
         return
     swearing = bool(event.get("swearing")) and not opts.no_swearing
     p = minds.get(bot)["persona"]
-    # The same rules first as for a player's chat, so the model service reuses what it already worked out.
-    system = static_rules(False, swearing)
-    system += ("You are %s, a level %s %s %s. Who you are: %s. How you write: %s. You are %s in chat.\n"
-               % (bot, event.get("level", "?"), event.get("race", ""), event.get("class", ""),
-                  p.get("temper_text", ""), p.get("style_text", ""), p.get("chatty", "normal")))
+    in_character = bool(event.get("rp"))
+    if in_character:
+        rp, made = minds.rp_persona(bot, event.get("race"), event.get("class"))
+        if made:
+            minds.save(bot)
+        system = static_rp_rules()
+    else:
+        # The same rules first as for a player's chat, so the model service reuses what it already worked out.
+        system = static_rules(False, swearing)
+        system += ("You are %s, a level %s %s %s. Who you are: %s. How you write: %s. You are %s in chat.\n"
+                   % (bot, event.get("level", "?"), event.get("race", ""), event.get("class", ""),
+                      p.get("temper_text", ""), p.get("style_text", ""), p.get("chatty", "normal")))
     system += "Now: " + str(event.get("scene", "")) + "\n"
     if event.get("weather") or event.get("time_of_day"):
         system += "Weather here: %s. Time of day: %s.\n" % (event.get("weather", "clear"), event.get("time_of_day", "day"))
+    if in_character:
+        system += "Character voice: %s\n" % rp.get("prompt", "")
     # The players around read it: a Russian realm gets Russian street talk and posts ("locale" is theirs, from the server).
     russian = str(event.get("locale", "")).lower() == "ruru"
     if russian:
@@ -1203,7 +1346,7 @@ def answer_talk(event, api, minds, opts):
     if not say:
         return
     rng = random.Random()
-    say = human_touch(say, p, rng, str(event.get("keep", "") or ""))
+    say = spoken_touch(say) if in_character else human_touch(say, p, rng, str(event.get("keep", "") or ""))
     if time.time() - event["_seen"] > MAX_AGE_S:
         return
     wait = 0.0 if opts.no_typing_delay else min(3.0, typing_delay(say, rng, False)) - (time.time() - started)

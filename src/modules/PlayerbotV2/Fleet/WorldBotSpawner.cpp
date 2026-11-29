@@ -2814,7 +2814,7 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         sys += " " + ::Playerbot::V2::World::VanillaLevelPlaces(uint8(sp->GetLevel()));
                         if (!Services::Config().chat_model().extra_prompt.empty())
                             sys += " " + Services::Config().chat_model().extra_prompt;
-                        if (BotChatModel::AskSay(sp, sys, r.chat, r.key, cfg.model_per_minute))
+                        if (BotChatModel::AskSay(sp, sys, r.chat, r.key, cfg.model_per_minute, cfg.rp_talk))
                         {
                             r.waiting = true;
                             r.asked_ms = now_ms;
