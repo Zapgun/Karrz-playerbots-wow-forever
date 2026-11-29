@@ -778,7 +778,7 @@ def static_rp_rules():
             "catchphrases or long speeches. Strong feeling may use old oaths such as 'by the Light' or 'blast', never modern "
             "profanity. No slurs, no threats, nothing sexual.\n"
             "Have something in the line: an opinion, a price, a name, a bit of news - never empty atmosphere. Folk here talk plain "
-            "and dry, like: \"grain's dear this season\", \"war's not good for prices\", \"war's good for selling swords\".\n"
+            "and dry, like: \"Grain's dear this season.\", \"War's not good for prices.\", \"War's good for selling swords.\".\n"
             "Reply with JSON only: {\"say\": \"...\"}.\n")
 
 
