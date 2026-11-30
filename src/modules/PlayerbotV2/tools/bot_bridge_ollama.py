@@ -357,7 +357,7 @@ class Minds:
         mind = self.get(bot)
         with self.lock:
             rp = mind.get("rp_persona")
-            if isinstance(rp, dict) and rp.get("version") == 2 and rp.get("race") == race_key and rp.get("class") == class_key:
+            if isinstance(rp, dict) and rp.get("version") == 3 and rp.get("race") == race_key and rp.get("class") == class_key:
                 return dict(rp), False
             rng = random.Random(name_seed("rp|%s|%s|%s" % (bot, race_key, class_key)))
             rows = RP_RACE_VOICES.get(race_key) or [RP_TRAVELER_VOICE]
@@ -368,8 +368,8 @@ class Minds:
             temper = str((mind.get("persona") or {}).get("temper", ""))
             if temper in RP_TEMPERS:
                 parts.append(RP_TEMPERS[temper])
-            rp = {"version": 2, "race": race_key, "class": class_key, "archetype": archetype,
-                  "prompt": ". ".join(parts) + "."}
+            rp = {"version": 3, "race": race_key, "class": class_key, "archetype": archetype,
+                  "parts": list(parts), "prompt": ". ".join(parts) + "."}
             mind["rp_persona"] = rp
             return dict(rp), True
 
@@ -1342,6 +1342,17 @@ def answer_talk(event, api, minds, opts):
         rp, made = minds.rp_persona(bot, event.get("race"), event.get("class"))
         if made:
             minds.save(bot)
+        system = static_rp_rules()
+    else:
+        # The same rules first as for a player's chat, so the model service reuses what it already worked out.
+        system = static_rules(False, swearing)
+        system += ("You are %s, a level %s %s %s. Who you are: %s. How you write: %s. You are %s in chat.\n"
+                   % (bot, event.get("level", "?"), event.get("race", ""), event.get("class", ""),
+                      p.get("temper_text", ""), p.get("style_text", ""), p.get("chatty", "normal")))
+    system += "Now: " + str(event.get("scene", "")) + "\n"
+    if event.get("weather") or event.get("time_of_day"):
+        system += "Weather here: %s. Time of day: %s.\n" % (event.get("weather", "clear"), event.get("time_of_day", "day"))
+    if in_character:
         parts = rp.get("parts") or []
         # A voiced line carries the server's flavor intent: flavored lines roll which factors speak (sometimes the
         # race, sometimes the temper, sometimes both); unflavored lines and free talk get the whole persona as before.
