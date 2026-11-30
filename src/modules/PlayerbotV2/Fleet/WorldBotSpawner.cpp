@@ -2676,16 +2676,19 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                 }
                 else
                     pool = ScriptsFor(city.alliance, r.talkers.size(), IsStreet(r.ring));
+                // The memory of what was said lately is the city's, not the ring's: two rings in one city must not
+                // say the same exchange to a player who walks past both.
+                std::vector<uint32>& recent = gather_recent_[r.city];
                 std::vector<std::size_t> fresh;
                 for (std::size_t i : pool)
-                    if (std::find(r.recent.begin(), r.recent.end(), uint32(i)) == r.recent.end()) fresh.push_back(i);
-                if (fresh.empty()) { r.recent.clear(); fresh = pool; }
+                    if (std::find(recent.begin(), recent.end(), uint32(i)) == recent.end()) fresh.push_back(i);
+                if (fresh.empty()) { recent.clear(); fresh = pool; }
                 if (fresh.empty()) { end_talk(); return; }
                 r.script = int32(fresh[urand(0, uint32(fresh.size() - 1))]);
                 r.rp = cfg.rp_talk;
                 r.line = 0;
-                r.recent.push_back(uint32(r.script));
-                if (r.recent.size() > 8u) r.recent.erase(r.recent.begin());
+                recent.push_back(uint32(r.script));
+                if (recent.size() > 10u) recent.erase(recent.begin());
                 // A race-gated rp script speaks to a talker of that race as {1}: seat one there.
                 if (r.rp && r.talkers.size() > 1u)
                     if (uint8 const need = RpScripts()[std::size_t(r.script)].race)

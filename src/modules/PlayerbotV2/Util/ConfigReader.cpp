@@ -431,7 +431,7 @@ void ConfigReader::apply_from_loaded_config()
             std::string style = c.GetStringDefault("Playerbot.World.Gathering.TalkStyle", "players", true);
             std::transform(style.begin(), style.end(), style.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
             g.rp_talk = style == "rp";
-        g.script_share = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.World.Gathering.TalkScriptedShare", 50, true), 0, 100));
+        g.script_share = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.World.Gathering.TalkScriptedShare", 35, true), 0, 100));
         g.voice_percent = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.World.Gathering.TalkVoicePercent", 80, true), 0, 100));
         }
     }

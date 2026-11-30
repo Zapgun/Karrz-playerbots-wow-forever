@@ -551,7 +551,7 @@ public:
         uint32 model_per_minute = 4;
         uint32 city_chats      = 3;      // street chats at once in one capital, where a real player walks (0 = none)
         bool   rp_talk         = false;  // TalkStyle = rp: in-character talk (Gathering.h's RpScripts / rp topics and prompt)
-        uint32 script_share    = 50;     // TalkScriptedShare: % of rp talks that voice a written script over free improvisation
+        uint32 script_share    = 35;     // TalkScriptedShare: % of rp talks that voice a written script over free improvisation
         uint32 voice_percent   = 80;     // TalkVoicePercent: % of a voiced talk's lines the model re-voices (the rest said as written)
     };
     GatheringConfig const& gathering() const { return gathering_; }

@@ -340,6 +340,7 @@ private:
         std::vector<uint32> recent;   // scripts said lately in this ring
     };
     std::vector<GatherRing> gather_rings_;
+    std::unordered_map<uint32, std::vector<uint32>> gather_recent_;   // scripts said lately, shared across a city's rings
     std::unordered_map<uint64, uint32> gather_rest_;
     uint32 last_gather_ms_ = 0;
     uint32 gather_form_ms_[6] = {};
