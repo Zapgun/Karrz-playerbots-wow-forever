@@ -2864,8 +2864,6 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                     if (Player* vp = r.pending_who < r.talkers.size() ? find(r.talkers[r.pending_who]) : nullptr)
                     {
                         emote(vp, r.pending_emote);
-                        if (!r.pending_plain.empty() && std::islower(unsigned char(r.pending_plain[0]))) r.pending_plain[0] = char(std::toupper(unsigned char(r.pending_plain[0])));
-                        if (!r.pending_plain.empty() && r.pending_plain.back() != '.' && r.pending_plain.back() != '!' && r.pending_plain.back() != '?') r.pending_plain += '.';
                         r.chat += vp->GetName() + std::string(": ") + r.pending_plain + "\n";
                         GatherSay(vp->GetGUID().GetCounter(), std::move(r.pending_plain));
                     }
@@ -2918,6 +2916,13 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         }
                         else
                             text = Fill(ln.text, city.name, GatherZoneName(sp->GetZoneId()), names);
+                        auto const normalize_line = [](std::string& line)
+                        {
+                            if (!line.empty() && std::islower(unsigned char(line[0]))) line[0] = char(std::toupper(unsigned char(line[0])));
+                            if (!line.empty() && line.back() != '.' && line.back() != '!' && line.back() != '?') line += '.';
+                        };
+                        if (r.rp)
+                            normalize_line(text);
                         bool voiced_asked = false;
                         uint32 const vroll = urand(0, 99);
                         if (r.voiced && vroll >= cfg.voice_verbatim)   // the mix: verbatim / voiced plain / voiced in character
@@ -2938,8 +2943,8 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         }
                         if (!voiced_asked)
                         {
-                            if (!text.empty() && std::islower(unsigned char(text[0]))) text[0] = char(std::toupper(unsigned char(text[0])));
-                            if (!text.empty() && text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
+                            if (!r.rp)
+                                normalize_line(text);
                             emote(sp, ln.emote);
                             r.next_line_ms = now_ms + LinePause(text.size(), urand(0, 0xFFFF));
                             GatherSay(sp->GetGUID().GetCounter(), std::move(text));
