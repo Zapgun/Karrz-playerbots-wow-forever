@@ -2427,6 +2427,22 @@ std::string GatherZoneName(uint32 zone)
     return e ? std::string(e->AreaName[LOCALE_enUS]) : std::string();
 }
 
+// The countryside a capital's street talk means by "here": inside Stormwind the zone id is Stormwind itself, but travelers
+// coming through the gate talk about Elwynn. Gate gatherings already stand in the outer zone and pass through unchanged.
+uint32 GatherTalkZoneId(uint32 zone)
+{
+    switch (zone)
+    {
+        case 1519: return 12;    // Stormwind -> Elwynn Forest
+        case 1537: return 1;     // Ironforge -> Dun Morogh
+        case 1657: return 141;   // Darnassus -> Teldrassil
+        case 1637: return 14;    // Orgrimmar -> Durotar
+        case 1638: return 215;   // Thunder Bluff -> Mulgore
+        case 1497: return 85;    // Undercity -> Tirisfal Glades
+        default:   return zone;
+    }
+}
+
 // The zone's weather as a Gathering talk category (Gathering.h's kWeather*).
 uint8 GatherWeatherCat(WeatherState w)
 {
@@ -2799,10 +2815,11 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                             int const hour = GatherLocalHour();
                             char const* w = WeatherCatWord(GatherWeatherCat(sp->GetMap() ? sp->GetMap()->GetZoneWeather(sp->GetZoneId()) : WEATHER_STATE_FINE));
                             sys += std::string(" It is ") + GatherTimeWord(hour) + " and the weather is " + (*w ? w : "clear") + ".";
-                            sys += " Write only your own next line: one short line under 15 words, plain spoken words, in character - speak of the land,"
-                                   " the war, your people, the road; never the game, real life, or being a player or a bot. No emojis,"
-                                   " no actions in asterisks, no quotation marks, no name prefix. You may answer the others or tease them by name or race."
-                                   " Don't invent quests, items or places.";
+                            sys += " Write only your own next line: one short line under 15 words, plain spoken words, in character - talk like an adventurer"
+                                   " chatting with friends: greetings, questions, news from a hunt or dungeon, a beast someone saw, what you just did."
+                                   " Be conversational, not a storyteller or narrator; prefer concrete news over wise sayings or speeches. Never mention"
+                                   " the game, real life, or being a player or a bot. No emojis, no actions in asterisks, no quotation marks, no name prefix."
+                                   " You may answer the others or tease them by name or race. Don't invent quests, items or places.";
                         }
                         else
                         {
@@ -2824,6 +2841,8 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                                    " Never say you are a bot or a program. Don't invent quests, items or places.";
                         }
                         sys += " " + ::Playerbot::V2::World::VanillaLevelPlaces(uint8(sp->GetLevel()));
+                        if (cfg.rp_talk)
+                            sys += " You may repeat rumors about places or named creatures already in the topic or talk, even outside that list; only claim first-hand exploits suited to your level.";
                         if (!Services::Config().chat_model().extra_prompt.empty())
                             sys += " " + Services::Config().chat_model().extra_prompt;
                         if (BotChatModel::AskSay(sp, sys, r.chat, r.key, cfg.model_per_minute, cfg.rp_talk))
@@ -2897,7 +2916,7 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                             // The rp placeholders: each talker's race and home, the speaker's own, the zone's weather, the other side.
                             FillCtx fctx;
                             fctx.city = city.name;
-                            fctx.zone = GatherZoneName(sp->GetZoneId());
+                            fctx.zone = GatherZoneName(GatherTalkZoneId(sp->GetZoneId()));
                             fctx.names = names;
                             for (uint64 const id : r.talkers)
                                 if (Player* o = find(id))

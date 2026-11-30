@@ -777,8 +777,9 @@ def static_rp_rules():
             "Use your character voice lightly: culture and calling shape what you notice, but do not use an exaggerated accent, "
             "catchphrases or long speeches. Strong feeling may use old oaths such as 'by the Light' or 'blast', never modern "
             "profanity. No slurs, no threats, nothing sexual.\n"
-            "Have something in the line: an opinion, a price, a name, a bit of news - never empty atmosphere. Folk here talk plain "
-            "and dry, like: \"Grain's dear this season.\", \"War's not good for prices.\", \"War's good for selling swords.\".\n"
+            "Have something in the line: a name, a place, what you just did, a question or a bit of news - never empty atmosphere "
+            "or wise sayings. Sound like adventurers swapping news, like: \"Well met.\", \"We just came out of the caves. Dark place.\", "
+            "\"Aye, I heard a beast is stalking the river road.\".\n"
             "Reply with JSON only: {\"say\": \"...\"}.\n")
 
 
