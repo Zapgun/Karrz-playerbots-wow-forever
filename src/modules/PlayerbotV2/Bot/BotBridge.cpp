@@ -2554,7 +2554,7 @@ bool BotBridge::TalkOn()
     return ChatOn() && Services::Config().bridge().talk;
 }
 
-bool BotBridge::AskTalk(Player* bot, std::string const& scene, std::string const& chat, uint64 key, uint32 per_minute, bool rp, std::string const& voice)
+bool BotBridge::AskTalk(Player* bot, std::string const& scene, std::string const& chat, uint64 key, uint32 per_minute, bool rp, std::string const& voice, bool flavor)
 {
     if (!TalkOn() || !bot)
         return false;   // key 0: a single line nobody waits for (a greeting)
@@ -2583,6 +2583,8 @@ bool BotBridge::AskTalk(Player* bot, std::string const& scene, std::string const
         e.numbers.emplace_back("rp", 1);
     if (!voice.empty())
         e.fields.emplace_back("voice", voice.size() > 200 ? voice.substr(0, 200) : voice);
+    if (flavor)
+        e.numbers.emplace_back("flavor", 1);
     e.fields.emplace_back("weather", WeatherWord(bot->GetMap() ? bot->GetMap()->GetZoneWeather(bot->GetZoneId()) : WEATHER_STATE_FINE));
     e.fields.emplace_back("time_of_day", TimeOfDayWord());
     Write(e);

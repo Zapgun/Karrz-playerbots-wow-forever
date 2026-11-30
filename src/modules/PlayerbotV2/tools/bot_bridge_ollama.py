@@ -1343,16 +1343,17 @@ def answer_talk(event, api, minds, opts):
         if made:
             minds.save(bot)
         parts = rp.get("parts") or []
-        picked = []
-        if len(parts) > 1:
-            # Not every line carries the flavor: sometimes normal speech, sometimes one factor, sometimes several.
-            if random.random() >= 0.5:
-                picked = [pt for pt in parts if random.random() < 0.65] or [random.choice(parts)]
-        elif parts:
+        # A voiced line carries the server's flavor intent: flavored lines roll which factors speak (sometimes the
+        # race, sometimes the temper, sometimes both); unflavored lines and free talk get the whole persona as before.
+        if event.get("voice") and not event.get("flavor"):
+            picked = []
+        elif event.get("voice") and len(parts) > 1:
+            picked = [pt for pt in parts if random.random() < 0.65] or [random.choice(parts)]
+        else:
             picked = parts
         if picked:
             system += "Character voice: %s\n" % (". ".join(picked) + ".")
-        elif len(parts) <= 1:
+        elif not event.get("voice"):
             system += "Character voice: %s\n" % rp.get("prompt", "")
     # The players around read it: a Russian realm gets Russian street talk and posts ("locale" is theirs, from the server).
     russian = str(event.get("locale", "")).lower() == "ruru"

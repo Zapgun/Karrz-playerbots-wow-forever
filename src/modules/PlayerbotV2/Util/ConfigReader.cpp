@@ -432,7 +432,20 @@ void ConfigReader::apply_from_loaded_config()
             std::transform(style.begin(), style.end(), style.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
             g.rp_talk = style == "rp";
         g.script_share = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.World.Gathering.TalkScriptedShare", 35, true), 0, 100));
-        g.voice_percent = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.World.Gathering.TalkVoicePercent", 80, true), 0, 100));
+        {
+            // TalkVoiceMix: three space-separated percentages - verbatim / voiced plain / voiced in character (sums are normalized).
+            std::string mix = c.GetStringDefault("Playerbot.World.Gathering.TalkVoiceMix", "20 40 40", true);
+            unsigned v = 20, n = 40, f = 40;
+            if (sscanf(mix.c_str(), "%u %u %u", &v, &n, &f) >= 2)
+            {
+                unsigned total = v + n + f;
+                if (total)
+                {
+                    g.voice_verbatim = v * 100u / total;
+                    g.voice_normal   = std::min(100u - g.voice_verbatim, n * 100u / total);
+                }
+            }
+        }
         }
     }
     bhv_quest_accept_         = c.GetBoolDefault("Playerbot.Behavior.QuestAccept", true, true);

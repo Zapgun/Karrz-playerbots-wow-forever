@@ -2919,7 +2919,8 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                         else
                             text = Fill(ln.text, city.name, GatherZoneName(sp->GetZoneId()), names);
                         bool voiced_asked = false;
-                        if (r.voiced && urand(0, 99) < cfg.voice_percent)   // not every line: mannerisms season, they don't marinade
+                        uint32 const vroll = urand(0, 99);
+                        if (r.voiced && vroll >= cfg.voice_verbatim)   // the mix: verbatim / voiced plain / voiced in character
                         {
                             // The written line said in this bot's own voice: the wit is the line's, the sound is the bot's.
                             std::string sys = "You are " + sp->GetName() + ", a level " + std::to_string(sp->GetLevel()) + " ";
@@ -2927,7 +2928,8 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                             sys += GatherClassName(sp->GetClass());
                             sys += std::string(" of the ") + (city.alliance ? "Alliance" : "Horde")
                                 + ", a citizen of Azeroth, talking in /say with the others.";
-                            if (BotChatModel::AskSay(sp, sys, r.chat, r.key, cfg.model_per_minute, cfg.rp_talk, text))
+                            bool const flavor = vroll >= cfg.voice_verbatim + cfg.voice_normal;
+                            if (BotChatModel::AskSay(sp, sys, r.chat, r.key, cfg.model_per_minute, cfg.rp_talk, text, flavor))
                             {
                                 voiced_asked = true;
                                 r.waiting = true; r.asked_ms = now_ms;
