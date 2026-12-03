@@ -27,14 +27,20 @@ undo/undo_00NN_world_turnin_poi_<zone>.sql rollback files.
 """
 
 import math
+import os
 import re
 import subprocess
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 MYSQL = r"F:\Games\ForeverBots\mysql\bin\mysql.exe"
+DB_PASSWORD = os.environ.get("FOREVERBOTS_DB_PASS")
+if not DB_PASSWORD:
+    sys.exit("Set FOREVERBOTS_DB_PASS to the world database password first "
+             "(the password is no longer kept in this file).")
 DB_ARGS = [MYSQL, "-h127.0.0.1", "-P3307", "-utrinity",
-           "-pCkDFxBN3UM0hfLinOb4Hlg1r", "--batch", "--raw", "world"]
+           f"-p{DB_PASSWORD}", "--batch", "--raw", "world"]
 OUT_DIR = Path(__file__).resolve().parent
 UNDO_DIR = OUT_DIR / "undo"
 START_NUMBER = 17
