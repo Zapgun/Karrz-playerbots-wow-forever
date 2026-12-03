@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0047_world_turnin_poi_stonetalon_mountains.sql - rolls back the rows added by 0047_world_turnin_poi_stonetalon_mountains.sql
 -- World database. Worldserver restart required.
 

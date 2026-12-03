@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0017_world_turnin_poi_elwynn_forest.sql: hand-in ('?') map markers for 38 custom quests, elwynn forest (UiMapID 1429).
 --
 -- World database.

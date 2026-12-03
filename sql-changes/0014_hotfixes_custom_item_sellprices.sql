@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0014: vendor sell prices for custom 'Forever' items (ID >= 270000) that the
 -- client prices by formula but the server rejected (item_sparse.SellPrice = 0).
 --

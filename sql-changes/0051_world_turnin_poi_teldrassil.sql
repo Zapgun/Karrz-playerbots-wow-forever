@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0051_world_turnin_poi_teldrassil.sql: hand-in ('?') map markers for 6 custom quests, teldrassil (UiMapID 1438).
 --
 -- World database.

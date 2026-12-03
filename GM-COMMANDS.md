@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 Zapgun -->
+
 # GM commands: quick reference
 
 These are for WoW Forever Bots. Account 138 (Tagrin) has GM level 3, so every command below works.

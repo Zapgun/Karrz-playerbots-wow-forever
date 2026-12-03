@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0034_world_turnin_poi_durotar.sql: hand-in ('?') map markers for 12 custom quests, durotar (UiMapID 1411).
 --
 -- World database.

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Zapgun
+
 """Merge the per-race/sex name drafts in this folder into merged_data.sql
 (here in this folder).
 

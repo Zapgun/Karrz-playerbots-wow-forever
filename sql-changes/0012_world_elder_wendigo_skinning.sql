@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Elder Wendigo (271530) and Wendigo Shaman (271486) have no skinning table:
 -- creature_template_difficulty.SkinLootID = 0 and no skinning_loot_template rows, so the
 -- client never shows the skinning cursor. Baseline wendigos (1134/1135) and the named

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0055_world_turnin_poi_the_hinterlands.sql: hand-in ('?') map markers for 4 custom quests, the hinterlands (UiMapID 1425).
 --
 -- World database.

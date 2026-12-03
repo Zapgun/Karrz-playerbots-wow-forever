@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0064_world_turnin_poi_burning_steppes.sql: hand-in ('?') map markers for 2 custom quests, burning steppes (UiMapID 1428).
 --
 -- World database.

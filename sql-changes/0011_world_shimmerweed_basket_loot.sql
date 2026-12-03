@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Gameobject 276 "Shimmerweed Basket" (loot template 797, VMaNGOS 1.12 import) drops
 -- exactly 1 Shimmerweed (item 2676) per basket; the baskets should roll 1-2 per open, matching
 -- classic behaviour and the quest's intent (quest 315 "The Perfect Stout" needs 6 from 21

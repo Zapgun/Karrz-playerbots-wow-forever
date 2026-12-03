@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_skyborne_h_m.sql — Windshaper Skyborne male first names (race 96, gender 0)
 -- Wilder wind/storm-elven flavour.
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES

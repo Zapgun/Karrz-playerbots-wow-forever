@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0056_world_turnin_poi_western_plaguelands.sql: hand-in ('?') map markers for 4 custom quests, western plaguelands (UiMapID 1422).
 --
 -- World database.

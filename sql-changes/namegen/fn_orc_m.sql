@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_orc_m.sql — orc male first names (race 2, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Borgash',2,0),('Brog',2,0),('Drak',2,0),('Drokar',2,0),('Garnok',2,0),

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_nightelf.sql — night elf surnames (race 4): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Duskbloom',4,2),('Duskrunner',4,2),('Feathersong',4,2),('Leafshade',4,2),('Lightweave',4,2),

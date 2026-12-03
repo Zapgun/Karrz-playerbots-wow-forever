@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Fixes the Deeprun Tram (map 369): four of the six tram car spawns were assigned the wrong
 -- gameobject entries, so they ran their TransportAnimation paths off the end of the map.
 -- The animation data (TransportAnimation.db2) splits the cars into two direction groups:

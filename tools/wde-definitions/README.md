@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 Zapgun -->
+
 # WoW Database Editor (WDE) definitions for WoW Forever Bots
 
 WDE 2024.1.1 has no TrinityCore master editor for quest tables. These files add them,

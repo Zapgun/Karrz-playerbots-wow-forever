@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Dun Morogh camp at 42, 48: Elder Wendigo 27153003 (from the 2026_11_05_99 quest-data restore) stands on a roof piece. Remove it.
 -- Safe to run again.
 CREATE TABLE IF NOT EXISTS bak_0005_creature AS SELECT * FROM creature WHERE guid IN (27153003);

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0031_world_turnin_poi_badlands.sql - rolls back the rows added by 0031_world_turnin_poi_badlands.sql
 -- World database. Worldserver restart required.
 

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_troll.sql — troll surnames (race 8): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Bloodhex',8,2),('Darkfetish',8,2),('Doomfetish',8,2),('Gravesnake',8,2),('Hexbinder',8,2),

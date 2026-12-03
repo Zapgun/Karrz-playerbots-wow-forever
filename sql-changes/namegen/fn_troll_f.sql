@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_troll_f.sql — troll female first names (race 8, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Alza',8,1),('Bawon',8,1),('Biru',8,1),('Chaka',8,1),('Dambi',8,1),

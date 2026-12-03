@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0051_world_turnin_poi_teldrassil.sql - rolls back the rows added by 0051_world_turnin_poi_teldrassil.sql
 -- World database. Worldserver restart required.
 

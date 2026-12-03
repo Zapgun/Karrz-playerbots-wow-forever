@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_undead_m.sql — undead male first names (race 5, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Algernon',5,0),('Almaric',5,0),('Balthasar',5,0),('Bartholomew',5,0),('Casper',5,0),

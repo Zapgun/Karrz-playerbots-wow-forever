@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Dun Morogh, wendigo camp north of The Grizzled Den (map 42, 48).
 -- The Forever quest-data restore (2026_11_05_99) added 12 Elder Wendigos (271530) on the original Wendigo (1135) camp spots
 -- without removing the Wendigos, so most spots had two mobs. Removes the nearest Wendigo to each Elder (one each).

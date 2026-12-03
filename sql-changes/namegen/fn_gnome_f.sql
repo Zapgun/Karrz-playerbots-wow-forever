@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_gnome_f.sql — gnome female first names (race 7, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Bink',7,1),('Bixie',7,1),('Callie',7,1),('Celzi',7,1),('Dassa',7,1),

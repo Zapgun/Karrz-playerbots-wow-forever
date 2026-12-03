@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0071: scarecrow/golem family immunities — adds the missing vanilla poison
 -- immunity. SchoolMask stays 0: the scarecrows are NOT nature-school immune;
 -- they take nature damage normally.

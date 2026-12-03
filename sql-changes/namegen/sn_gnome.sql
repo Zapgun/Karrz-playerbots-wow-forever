@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_gnome.sql — gnome surnames (race 7): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Brassbolt',7,2),('Clockspring',7,2),('Cogspinner',7,2),('Dizzlespark',7,2),('Fanglebolt',7,2),

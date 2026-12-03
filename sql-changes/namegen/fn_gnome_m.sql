@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_gnome_m.sql — gnome male first names (race 7, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Bibble',7,0),('Boddli',7,0),('Crankle',7,0),('Dibbler',7,0),('Dink',7,0),

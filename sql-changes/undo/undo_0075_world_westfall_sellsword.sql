@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0075_world_westfall_sellsword.sql — removes the Westfall Sellsword
 -- Captain added by 0075_world_westfall_sellsword.sql (WORLD db).
 

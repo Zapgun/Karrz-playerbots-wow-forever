@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 Zapgun -->
+
 # Local SQL changes
 
 Fixes made to this server's databases, kept here so they can be applied again after a reinstall, a database rebuild or a move to another machine.

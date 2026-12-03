@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0016: quests 95212 "Never Saddle on Quality" and 95213/95214 "Stolen
 -- Blasting Powder" (Dun Morogh, custom quests) — adds the missing hand-in
 -- map markers.

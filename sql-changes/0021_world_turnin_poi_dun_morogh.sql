@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0021_world_turnin_poi_dun_morogh.sql: hand-in ('?') map markers for 26 custom quests, dun morogh (UiMapID 1426).
 --
 -- World database.

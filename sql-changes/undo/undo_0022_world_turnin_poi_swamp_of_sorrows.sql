@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0022_world_turnin_poi_swamp_of_sorrows.sql - rolls back the rows added by 0022_world_turnin_poi_swamp_of_sorrows.sql
 -- World database. Worldserver restart required.
 

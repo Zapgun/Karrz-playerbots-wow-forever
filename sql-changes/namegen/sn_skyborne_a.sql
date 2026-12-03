@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_skyborne_a.sql — High Order Skyborne surnames (race 95): whole + compound parts
 -- Celestial/orderly theme: spires, dawn, stars, the firmament.
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES

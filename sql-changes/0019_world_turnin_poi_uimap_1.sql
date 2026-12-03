@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0019_world_turnin_poi_uimap_1.sql: hand-in ('?') map markers for 3 custom quests, uimap 1 (UiMapID 1).
 --
 -- World database.

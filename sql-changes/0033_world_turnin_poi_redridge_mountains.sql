@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0033_world_turnin_poi_redridge_mountains.sql: hand-in ('?') map markers for 11 custom quests, redridge mountains (UiMapID 1433).
 --
 -- World database.

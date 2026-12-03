@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0072: Westfall Longshore — adds one murloc spawn point in the water around
 -- the sunken ship offshore of the Slark beach (map ~50.2, 7.8 -> world
 -- -9597, 1325). Classic has murlocs swimming near the wreck; this data had

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Stormwind City.
 -- Donna (entry 2532, guid 20079721) and William (entry 2533, guid 20079720) had MovementType=2 but
 -- no waypoint path and no creature_addon row, so both kids stood at their spawn points all day

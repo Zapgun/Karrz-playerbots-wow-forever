@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 Zapgun -->
+
 # Source patches (ForeverCore)
 
 Code changes kept as `git apply`-able diffs so they can be re-applied when a new

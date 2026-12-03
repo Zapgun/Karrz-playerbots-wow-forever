@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0045_world_turnin_poi_alterac_mountains.sql - rolls back the rows added by 0045_world_turnin_poi_alterac_mountains.sql
 -- World database. Worldserver restart required.
 

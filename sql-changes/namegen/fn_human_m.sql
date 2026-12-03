@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_human_m.sql — human male first names (race 1, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Aiden',1,0),('Aleric',1,0),('Ambrose',1,0),('Ander',1,0),('Anton',1,0),

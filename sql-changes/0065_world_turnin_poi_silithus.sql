@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0065_world_turnin_poi_silithus.sql: hand-in ('?') map markers for 2 custom quests, silithus (UiMapID 1451).
 --
 -- World database.

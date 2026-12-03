@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0035_world_turnin_poi_azshara.sql: hand-in ('?') map markers for 11 custom quests, azshara (UiMapID 1447).
 --
 -- World database.

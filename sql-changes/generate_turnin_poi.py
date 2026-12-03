@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Zapgun
+
 """generate_turnin_poi.py - emit per-zone sql-changes files that add the
 missing hand-in ("?") map markers for custom quests, plus an undo/ folder
 with ready-to-run rollbacks.

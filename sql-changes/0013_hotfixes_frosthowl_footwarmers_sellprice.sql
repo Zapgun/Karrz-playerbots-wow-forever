@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- HOTFIXES database (not world): apply with -D hotfixes.
 --
 -- Item 281322 "Frosthowl's Footwarmers" (quest 98326 reward) has SellPrice = 0 in the client's

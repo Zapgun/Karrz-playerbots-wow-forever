@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0020_world_turnin_poi_mulgore.sql: hand-in ('?') map markers for 29 custom quests, mulgore (UiMapID 1412).
 --
 -- World database.

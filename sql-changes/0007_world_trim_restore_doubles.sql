@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Removes 78 spawns from the AnoCore spawn restore (2026_11_02_29) and the Forever quest-data restore (2026_11_05_99)
 -- that sit within 25 yards of an existing spawn of the same creature from another dataset, in the 10 areas checked in game:
 -- Ruins of Lordaeron, Tirisfal Glades, Dustwallow Bay, Stormrage Barrow Dens, Riverglades, Lost Point, Wyrmbog, The Dragonmurk, Northshire Valley, Bristle Hills.

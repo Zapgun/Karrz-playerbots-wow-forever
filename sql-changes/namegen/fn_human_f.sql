@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_human_f.sql — human female first names (race 1, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Adelaide',1,1),('Alys',1,1),('Amelia',1,1),('Ariana',1,1),('Aryenda',1,1),

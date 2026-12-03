@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Finding Warmth (quest 99159, Dun Morogh / Misty Pine Refuge): Fallen Log (gameobject 694934).
 -- 1) Each log gives 1-3 Logs (item 286339) instead of 1.
 -- 2) 2026_11_02_00_world_forever_finding_warmth_fallen_logs.sql (AnoCore, map-pin grid) put 2-3 logs on many single spots,

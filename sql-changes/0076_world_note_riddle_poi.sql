@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0076_world_note_riddle_poi.sql
 -- WORLD database. Apply with: mysql ... <your world db> < this file
 --

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0061_world_turnin_poi_ironforge.sql: hand-in ('?') map markers for 3 custom quests, ironforge (UiMapID 1455).
 --
 -- World database.

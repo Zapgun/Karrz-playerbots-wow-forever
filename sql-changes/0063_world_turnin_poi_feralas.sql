@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0063_world_turnin_poi_feralas.sql: hand-in ('?') map markers for 3 custom quests, feralas (UiMapID 1444).
 --
 -- World database.

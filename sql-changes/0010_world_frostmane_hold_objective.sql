@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Quest 287 "Frostmane Hold" was missing the display-only areatrigger objective that
 -- every sibling exploration quest has (added for them by 2026_10_25_02_world_classic_quest_objectives_
 -- exploration_triggers.sql): "Type 10 with ObjectID -1 credits whichever trigger completes it."

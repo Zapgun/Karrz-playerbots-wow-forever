@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0015: quest 99162 "Treacherous Cold" (Dun Morogh) — adds the missing map
 -- markers and makes the three rifle objectives sequential.
 --

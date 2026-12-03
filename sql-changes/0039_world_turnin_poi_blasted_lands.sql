@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0039_world_turnin_poi_blasted_lands.sql: hand-in ('?') map markers for 10 custom quests, blasted lands (UiMapID 1419).
 --
 -- World database.

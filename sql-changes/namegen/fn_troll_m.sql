@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_troll_m.sql — troll male first names (race 8, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Bajin',8,0),('Bal''gor',8,0),('Cho''na',8,0),('Divo',8,0),('Dun''jo',8,0),

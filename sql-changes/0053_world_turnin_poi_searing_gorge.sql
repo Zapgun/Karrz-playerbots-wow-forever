@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0053_world_turnin_poi_searing_gorge.sql: hand-in ('?') map markers for 5 custom quests, searing gorge (UiMapID 1427).
 --
 -- World database.

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_orc_f.sql — orc female first names (race 2, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Brakha',2,1),('Dagra',2,1),('Gahla',2,1),('Gorga',2,1),('Greka',2,1),

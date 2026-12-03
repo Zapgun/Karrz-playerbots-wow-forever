@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_undead.sql — undead surnames (race 5): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Ashdown',5,2),('Ashenfell',5,2),('Blackvein',5,2),('Bleakmore',5,2),('Coffinshaw',5,2),

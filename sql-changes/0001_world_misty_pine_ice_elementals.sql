@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Misty Pine Refuge (Dun Morogh).
 -- Minor Ice Elemental (276003): the 2026_11_05_99 quest-data restore placed 42 on a Wowhead map-pin grid across the whole valley.
 -- Keep the 9 that stand on the frozen lake/river, remove the other 33, and set the 9 to a 90 s respawn.

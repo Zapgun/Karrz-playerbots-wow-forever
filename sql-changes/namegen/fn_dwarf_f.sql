@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_dwarf_f.sql — dwarf female first names (race 3, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Bera',3,1),('Dagny',3,1),('Elsa',3,1),('Gretta',3,1),('Hildy',3,1),

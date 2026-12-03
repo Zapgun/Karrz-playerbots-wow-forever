@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0026_world_turnin_poi_tirisfal_glades.sql - rolls back the rows added by 0026_world_turnin_poi_tirisfal_glades.sql
 -- World database. Worldserver restart required.
 

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0023_world_turnin_poi_the_barrens.sql: hand-in ('?') map markers for 18 custom quests, the barrens (UiMapID 1443).
 --
 -- World database.

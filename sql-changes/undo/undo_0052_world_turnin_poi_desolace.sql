@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0052_world_turnin_poi_desolace.sql - rolls back the rows added by 0052_world_turnin_poi_desolace.sql
 -- World database. Worldserver restart required.
 

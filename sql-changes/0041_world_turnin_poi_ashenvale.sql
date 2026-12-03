@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0041_world_turnin_poi_ashenvale.sql: hand-in ('?') map markers for 9 custom quests, ashenvale (UiMapID 1440).
 --
 -- World database.

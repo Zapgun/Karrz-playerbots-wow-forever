@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_dwarf.sql — dwarf surnames (race 3): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Alebelly',3,2),('Anvilsong',3,2),('Barrelbelly',3,2),('Bellowsmoke',3,2),('Bitterbrew',3,2),

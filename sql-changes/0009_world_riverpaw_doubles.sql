@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Removes doubled Riverpaw gnoll spawns in Elwynn Forest from the AnoCore spawn restore
 -- (2026_11_02_29), which overlaid a second camp layout on top of the baseline one in both Riverpaw camps.
 --

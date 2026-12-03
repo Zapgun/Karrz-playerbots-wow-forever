@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0056_world_turnin_poi_western_plaguelands.sql - rolls back the rows added by 0056_world_turnin_poi_western_plaguelands.sql
 -- World database. Worldserver restart required.
 

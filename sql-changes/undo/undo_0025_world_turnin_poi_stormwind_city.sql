@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0025_world_turnin_poi_stormwind_city.sql - rolls back the rows added by 0025_world_turnin_poi_stormwind_city.sql
 -- World database. Worldserver restart required.
 

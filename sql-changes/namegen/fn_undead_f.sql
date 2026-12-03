@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_undead_f.sql — undead female first names (race 5, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Agnes',5,1),('Alberta',5,1),('Beatrix',5,1),('Belladonna',5,1),('Claudia',5,1),

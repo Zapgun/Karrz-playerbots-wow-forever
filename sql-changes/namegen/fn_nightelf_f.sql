@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_nightelf_f.sql — night elf female first names (race 4, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Aelith',4,1),('Aeryn',4,1),('Aluria',4,1),('Celadyne',4,1),('Daelyshia',4,1),

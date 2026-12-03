@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_tauren.sql — tauren surnames (race 6): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Amberhide',6,2),('Bisonmane',6,2),('Bloodtusk',6,2),('Cloudmane',6,2),('Darkhorn',6,2),

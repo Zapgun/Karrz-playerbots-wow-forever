@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0045_world_turnin_poi_alterac_mountains.sql: hand-in ('?') map markers for 7 custom quests, alterac mountains (UiMapID 1416).
 --
 -- World database.

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0052_world_turnin_poi_desolace.sql: hand-in ('?') map markers for 5 custom quests, desolace (UiMapID 1441).
 --
 -- World database.

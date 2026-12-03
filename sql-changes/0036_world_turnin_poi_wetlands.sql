@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0036_world_turnin_poi_wetlands.sql: hand-in ('?') map markers for 11 custom quests, wetlands (UiMapID 1437).
 --
 -- World database.

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0054_world_turnin_poi_westfall.sql: hand-in ('?') map markers for 4 custom quests, westfall (UiMapID 1436).
 --
 -- World database.

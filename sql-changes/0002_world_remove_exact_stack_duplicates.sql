@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Removes 91 creature spawns that sit exactly on top of another spawn of the same creature
 -- (under 1 yard apart, same phase/difficulty/event, not pooled, no path/formation/script links, open world only).
 -- The oldest spawn of each stack is kept. Found 2026-11-22 by a read-only scan of the live world DB.

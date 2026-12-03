@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- World DB. Dun Morogh wendigos: the AnoCore spawn restore (2026_11_02_29_world_forever_spawns_restore_anocore.sql)
 -- added a second, offset copy of the Grizzled Den / Shimmer Ridge camps on top of the original spawns.
 -- Removes the 15 restored copies that are within 20 yards of an original spawn of the same creature

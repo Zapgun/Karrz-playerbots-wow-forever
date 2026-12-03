@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0048_world_turnin_poi_felwood.sql: hand-in ('?') map markers for 6 custom quests, felwood (UiMapID 1448).
 --
 -- World database.

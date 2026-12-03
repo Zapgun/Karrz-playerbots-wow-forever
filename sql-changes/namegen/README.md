@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 Zapgun -->
+
 # namegen — bot name seed drafts
 
 Per-race/sex name data for the V2 bot name generator. The code merged upstream

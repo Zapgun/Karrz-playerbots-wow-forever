@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0046_world_turnin_poi_silverpine_forest.sql: hand-in ('?') map markers for 6 custom quests, silverpine forest (UiMapID 1421).
 --
 -- World database.

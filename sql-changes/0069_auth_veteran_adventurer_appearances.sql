@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0069_auth_veteran_adventurer_appearances.sql
 -- AUTH database  (apply with: mysql ... auth < this file)
 --

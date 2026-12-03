@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0025_world_turnin_poi_stormwind_city.sql: hand-in ('?') map markers for 3 custom quests, stormwind city (UiMapID 1453).
 --
 -- World database.

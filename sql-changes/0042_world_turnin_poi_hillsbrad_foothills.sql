@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0042_world_turnin_poi_hillsbrad_foothills.sql: hand-in ('?') map markers for 8 custom quests, hillsbrad foothills (UiMapID 1424).
 --
 -- World database.

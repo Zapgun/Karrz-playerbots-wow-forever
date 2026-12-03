@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0066_world_turnin_poi_duskwood.sql: hand-in ('?') map markers for 1 custom quests, duskwood (UiMapID 1431).
 --
 -- World database.

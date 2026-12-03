@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0028_world_turnin_poi_stranglethorn_vale.sql: hand-in ('?') map markers for 15 custom quests, stranglethorn vale (UiMapID 1434).
 --
 -- World database.

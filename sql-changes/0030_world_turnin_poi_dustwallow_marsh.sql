@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0030_world_turnin_poi_dustwallow_marsh.sql: hand-in ('?') map markers for 14 custom quests, dustwallow marsh (UiMapID 1445).
 --
 -- World database.

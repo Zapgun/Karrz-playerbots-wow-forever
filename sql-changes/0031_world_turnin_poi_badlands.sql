@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0031_world_turnin_poi_badlands.sql: hand-in ('?') map markers for 11 custom quests, badlands (UiMapID 1418).
 --
 -- World database.

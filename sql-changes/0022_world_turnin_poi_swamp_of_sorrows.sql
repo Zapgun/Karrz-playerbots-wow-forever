@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0022_world_turnin_poi_swamp_of_sorrows.sql: hand-in ('?') map markers for 26 custom quests, swamp of sorrows (UiMapID 1435).
 --
 -- World database.

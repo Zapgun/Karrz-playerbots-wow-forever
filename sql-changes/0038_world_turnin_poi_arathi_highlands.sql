@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0038_world_turnin_poi_arathi_highlands.sql: hand-in ('?') map markers for 10 custom quests, arathi highlands (UiMapID 1417).
 --
 -- World database.

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_human.sql — human surnames (race 1): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Ashford',1,2),('Blackwood',1,2),('Brackwell',1,2),('Brightwood',1,2),('Carver',1,2),

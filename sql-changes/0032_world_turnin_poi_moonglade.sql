@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0032_world_turnin_poi_moonglade.sql: hand-in ('?') map markers for 12 custom quests, moonglade (UiMapID 1450).
 --
 -- World database.

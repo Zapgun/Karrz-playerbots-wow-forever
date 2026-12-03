@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_tauren_m.sql — tauren male first names (race 6, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Achak',6,0),('Ahanu',6,0),('Bemat',6,0),('Bidziil',6,0),('Chogan',6,0),

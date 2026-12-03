@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_skyborne_a_f.sql — High Order Skyborne female first names (race 95, gender 1)
 -- Shen'dorei flavour: celestial, orderly high-elven names.
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES

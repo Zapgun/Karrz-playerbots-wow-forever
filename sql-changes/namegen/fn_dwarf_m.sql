@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_dwarf_m.sql — dwarf male first names (race 3, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Baeldin',3,0),('Bardin',3,0),('Beldrum',3,0),('Bjorun',3,0),('Brumnur',3,0),

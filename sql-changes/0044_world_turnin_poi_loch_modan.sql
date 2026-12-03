@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0044_world_turnin_poi_loch_modan.sql: hand-in ('?') map markers for 6 custom quests, loch modan (UiMapID 1432).
 --
 -- World database.

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_tauren_f.sql — tauren female first names (race 6, gender 1)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Adlha',6,1),('Amara',6,1),('Ayasha',6,1),('Ceyla',6,1),('Chapa',6,1),

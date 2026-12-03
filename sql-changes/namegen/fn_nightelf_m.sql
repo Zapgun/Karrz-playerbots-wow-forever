@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- fn_nightelf_m.sql — night elf male first names (race 4, gender 0)
 INSERT IGNORE INTO `playerbots_race_names` (`name`,`race`,`gender`) VALUES
 ('Aethis',4,0),('Alendris',4,0),('Althair',4,0),('Balthule',4,0),('Cylarian',4,0),

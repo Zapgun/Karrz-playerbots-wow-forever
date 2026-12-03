@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0043_world_turnin_poi_tanaris.sql: hand-in ('?') map markers for 8 custom quests, tanaris (UiMapID 1446).
 --
 -- World database.

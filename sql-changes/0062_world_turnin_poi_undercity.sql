@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0062_world_turnin_poi_undercity.sql: hand-in ('?') map markers for 3 custom quests, undercity (UiMapID 1458).
 --
 -- World database.

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0041_world_turnin_poi_ashenvale.sql - rolls back the rows added by 0041_world_turnin_poi_ashenvale.sql
 -- World database. Worldserver restart required.
 

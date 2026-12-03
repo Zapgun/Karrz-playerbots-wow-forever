@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_skyborne_h.sql — Windshaper Skyborne surnames (race 96): whole + compound parts
 -- Wind/storm theme: gales, tempests, sky and weather.
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES

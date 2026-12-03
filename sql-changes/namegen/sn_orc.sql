@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- sn_orc.sql — orc surnames (race 2): whole surnames + compound parts
 INSERT IGNORE INTO `playerbots_surnames` (`surname`,`race`,`gender`) VALUES
 ('Axegrinder',2,2),('Battlefang',2,2),('Blackhowl',2,2),('Bloodmaw',2,2),('Bloodrage',2,2),

@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- 0029_world_turnin_poi_orgrimmar.sql: hand-in ('?') map markers for 5 custom quests, orgrimmar (UiMapID 1454).
 --
 -- World database.

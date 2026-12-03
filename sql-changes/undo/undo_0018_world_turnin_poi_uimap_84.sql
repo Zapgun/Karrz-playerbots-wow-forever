@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-FileCopyrightText: 2026 Zapgun
+
 -- undo_0018_world_turnin_poi_uimap_84.sql - rolls back the rows added by 0018_world_turnin_poi_uimap_84.sql
 -- World database. Worldserver restart required.
 
