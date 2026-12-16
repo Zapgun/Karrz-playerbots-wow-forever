@@ -39,4 +39,10 @@ public:
 // Map thread.
 bool DoorOpenedByHand(GameObject const* go);
 
+// Runs the once-per-process quest-item spawn table loads immediately (called at module init on
+// the world thread) instead of letting them fire lazily on whatever thread resolves a quest
+// item first — under the parallel snapshot build that can be a build-pool lane, where a
+// synchronous DB read does not belong. After this runs the lazy machinery never fires again.
+void WarmQuestItemSpawnIndexes();
+
 } // namespace Playerbot

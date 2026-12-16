@@ -2123,6 +2123,20 @@ SnapRecyclePool& RecyclePool()
 
 } // anonymous
 
+// Once-per-process quest-item spawn tables (QuestItemGoSpawn / QuestItemCreatureSpawn /
+// QuestItemCreatureEntries in the anonymous namespace above): run the loads now, on the world
+// thread at module init, instead of on whatever thread first resolves a quest item. Under the
+// parallel snapshot build that thread can be a build-pool lane, and a synchronous DB read does
+// not belong there — RealmHandedOutItems-style prepared statements are per-connection objects
+// that the pool connections never prepare. The call_once machinery stays as the safety net;
+// warmed here, it never fires again.
+void WarmQuestItemSpawnIndexes()
+{
+    (void)QuestItemGoSpawn(0);
+    (void)QuestItemCreatureSpawn(0);
+    (void)QuestItemCreatureEntries(0);
+}
+
 // No school of damage hurts the unit right now (NearbyUnit::damage_immune): each school is immune, or its damage taken is cut to
 // nothing. The same reading as the raid brain's EnemySchoolMasks, all seven schools at once.
 static bool TakesNoDamage(Unit const* u)

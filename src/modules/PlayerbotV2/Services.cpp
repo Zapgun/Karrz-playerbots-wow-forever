@@ -15,6 +15,7 @@ namespace Playerbot {
 // returns a heap-allocated DungeonScript subclass; we register them
 // at module init below. Adding a new dungeon = adding one factory
 // declaration here + one Register call in Services::Init.
+void WarmQuestItemSpawnIndexes();   // BotSnapshotBuilder.cpp — the once-per-process quest-item spawn tables
 std::unique_ptr<DungeonScript> MakeMPlusAffixScript();
 std::unique_ptr<DungeonScript> MakeDeadminesScript();
 std::unique_ptr<DungeonScript> MakeWailingCavernsScript();
@@ -634,8 +635,22 @@ void Init()
     h->travel_graph = std::make_unique<V2::Travel::UnifiedTravelGraph>();
     h->travel_graph->Initialize();
 
+    // Warm the quest-item spawn reverse-indexes that were historically built lazily on
+    // first use. Each is a once-per-process synchronous DB read behind call_once; left
+    // lazy, the first bot to resolve a quest item fires the build on whatever thread it
+    // is running on — and under the parallel snapshot build that can be a build-pool
+    // lane, where a synchronous DB read does not belong (with every other lane blocked
+    // inside call_once until it finishes). Same lifecycle as Hubs/Portals above: load
+    // once here on the world thread, read-only afterwards; the call_once machinery stays
+    // as the never-fires safety net. Cost is boot time only, and no more than the lazy
+    // build used to cost mid-game. (The quest-objective location index got the same
+    // treatment upstream on the first world tick; the gear generator's runtime indexes
+    // warm inside Initialize() below.)
+    WarmQuestItemSpawnIndexes();
+
     // Build the gear-generation pool (per-class candidate items) — synchronous
     // walk of sObjectMgr->GetItemTemplateStore(), happens once at boot.
+    // (Also warms the gear runtime indexes — see Initialize() there.)
     V2::Gear::Initialize();
 
     // Distribution shaper (Phase A of WORLD_POPULATION_PLAN). Creating it

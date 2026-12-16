@@ -492,6 +492,16 @@ void Initialize()
     if (g_initialized) return;
     g_initialized = true;
 
+    // RealmHandedOutItems is a once-per-process DB read the pool walk below never triggers
+    // (it evaluates IsBotWearableAnyDay with realm_items_ok = false, which short-circuits
+    // before the lookup). Left lazy it first runs wherever a bot first keeps a looted
+    // non-vanilla item — nothing guarantees the world thread there, and a synchronous
+    // prepared-statement read does not belong on a worker: prepared statements are
+    // per-connection objects the pool connections never prepare. Warm it here, at boot,
+    // with the other static indexes. HolidayItems needs no such line: the walk evaluates
+    // it on the first item.
+    (void)RealmHandedOutItems();
+
     auto const& store = sObjectMgr->GetItemTemplateStore();
     uint32 examined = 0, indexed = 0, skipped_unrenderable = 0;
     std::vector<uint32> unrenderable_sample;
