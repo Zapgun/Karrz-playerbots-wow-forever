@@ -54,6 +54,9 @@ struct GroupMemberSummary
     // Feared, confused or stunned right now (Unit states): it cannot act and, feared, runs off. A bot that steps toward
     // such a tank to have a mob picked up walks into the mob pile (Deadmines: Terrify on the tank, Shredder on the priest).
     bool                   is_controlled = false;
+    // Sitting with a drink (a food-and-drink or drink aura) right now. The tank leading a player's five-man waits for a member who sat
+    // down to drink, bot or player, until the drink is done (Classic::LedMemberHoldsPull, bug 648). Kept in instances only.
+    bool                   is_drinking = false;
     bool                   is_mounted = false;
     bool                   in_flight = false;   // on a taxi flight (Player::IsInFlight)
     // The ship or zeppelin the member rides (a type-15 Transport), empty when on none. His bots do not chase him on the ground
@@ -65,6 +68,9 @@ struct GroupMemberSummary
     // instance (2026-06-12: Hogger died with Overheat alive → "complete"
     // → bots tried to hearth out from under the user mid-run).
     bool                   is_bot  = false;
+    // A real game client plays this character: a person, also while his character is a self bot (`.playerbot self`, is_bot true).
+    // The dungeon-complete exit counts it as a person inside: a self bot never leaves an instance on its own, and its group stays.
+    bool                   real_client = false;
     // True death state (Unit::IsAlive == deathState ALIVE). hp is NOT a
     // deadness proxy: a released ghost has hp == 1 (BuildPlayerRepop sets
     // DEAD + SetHealth(1)), so `hp > 0` classifies corpse-running members

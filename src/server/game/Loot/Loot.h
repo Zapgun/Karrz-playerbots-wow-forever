@@ -308,6 +308,11 @@ struct TC_GAME_API Loot
     Loot& operator=(Loot const&) = delete;
     Loot& operator=(Loot&&) = delete;
 
+    // True while `loot` points at a Loot that has not started being destroyed and still has this GUID. A player's loot view holds raw
+    // Loot pointers; a loot freed without its view released left one dangling and the next release read freed memory (live crash
+    // 11-27, bot loot_corpse -> SendLoot -> DoLootReleaseAll). Checks the pointer against a registry, so it never reads freed memory.
+    static bool IsLive(Loot const* loot, ObjectGuid const& lootGuid);
+
     ObjectGuid const& GetGUID() const { return _guid; }
     ObjectGuid const& GetOwnerGUID() const { return _owner; }
     ItemContext GetItemContext() const { return _itemContext; }
@@ -335,6 +340,8 @@ struct TC_GAME_API Loot
     void generateMoneyLoot(uint32 minAmount, uint32 maxAmount);
     bool FillLoot(uint32 lootId, LootStore const& store, Player* lootOwner, bool personal, bool noEmptyError = false, uint16 lootMode = LOOT_MODE_DEFAULT, ItemContext context = ItemContext::NONE);
     void FillNotNormalLootFor(Player* player);        // count unlooted items
+    // who may open a loot that FillLoot never filled (no loot id, or a loot id without rows): money only
+    void FillLooterAccessWithoutItems(Player* lootOwner, bool personal);
 
     // Inserts the item into the loot (called by LootTemplate processors)
     void AddItem(LootStoreItem const& item);

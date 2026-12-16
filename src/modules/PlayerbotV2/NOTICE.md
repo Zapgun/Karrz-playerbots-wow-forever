@@ -17,6 +17,8 @@ Public License version 2 (`COPYING` at the repository root), the same terms as T
 - **mod-playerbots** (AzerothCore, AGPL-3.0) was read as a reference for behaviour ideas
   (for example dungeon dispersal and fleeing rules). Its code was not copied; the logic was
   re-written here. Comments mark where an idea came from.
+- **TortoiseBots** by Sagiroth (AGPL-3.0) was read for the guild orders idea (a guild bot that gathers or makes an item for a
+  player of its guild). No code was copied; Fleet/GuildOrders and Bot/GuildOrder.h are written fresh for this engine.
 - **Vanilla encounter data and scripts** follow VMaNGOS (GPL-2.0), as do the Classic ports
   already in `src/server/scripts/Custom/Classic`.
 - **SimulationCraft (simc)** (GPL-3.0) action lists and talent loadouts were used as
@@ -40,7 +42,15 @@ from others keeps its original licence, as listed here:
   bot speech lines (`Bot/BotTextMgr`), and parts of travel (`Travel/PortalIndex`,
   `Travel/TownNpcIndex`, `Travel/UnifiedTravelGraph`). Source comments name the routine each one
   follows.
-- **By SIN (GPL-2.0, `COPYING` in its folder):** the add-on `Addon/ForeverCombatNameplates`.
+- **Forever Combat Nameplates:** the add-on `Addon/ForeverCombatNameplates` was contributed to WoW Forever with permission to
+  use it as the project's own work, so it is licensed GPL-2.0-or-later like the rest of our own work (`COPYING` in its folder).
+- **ForeverBot Creator:** `Creator/`, created by Tempritscher (OxideGer) for WoW Forever, GPL-2.0-or-later like the rest
+  of our own work.
+- **Polestar guide data (GPL-3.0):** `sql/custom/world/2026_12_08_70_world_scoon_polestar_guides.sql` at the repository root is
+  generated from Polestar's own levelling guides (https://github.com/fitzforge/polestar, 0xFitz and the Polestar contributors) and
+  keeps their licence, GPL-3.0 (`tools/polestar/LICENSE-GPL-3.0.txt`, source in `tools/polestar/README.md`). It is data the server
+  reads at run time; the guide follower code (`Bot/Guide/`, `Bot/States/Rules/GuideRules.cpp`, `tools/polestar/*.py`,
+  `Addon/ForeverBots/ForeverBots_Self.lua`) is scoon's own (Chicken Nugget Scoon), GPL-2.0-or-later like his other contributions.
 - **Ours from the start:** the add-ons `Addon/ForeverBots` and `Addon/ForeverDots`, `Commands/`,
   the rest of `Api/`, and every file not named above that was added for WoW Forever.
 
@@ -58,6 +68,7 @@ name. A file is added here only when its author confirms it is his own and not d
 another project.
 
 - `Addon/ForeverBots/Bindings.xml`
+- `Addon/ForeverBots/ForeverBots.lua`
 - `Addon/ForeverBots/ForeverBots.toc`
 - `Addon/ForeverBots/ForeverBots_Finder.lua`
 - `Addon/ForeverBots/ForeverBots_Gear.lua`
@@ -65,6 +76,7 @@ another project.
 - `Addon/ForeverBots/ForeverBots_Net.lua`
 - `Addon/ForeverBots/ForeverBots_Place.lua`
 - `Addon/ForeverBots/ForeverBots_Quests.lua`
+- `Addon/ForeverBots/ForeverBots_Spec.lua`
 - `Addon/ForeverBots/ForeverBots_Trade.lua`
 - `Addon/ForeverBots/ForeverBots_Windows.lua`
 - `Addon/ForeverBots/Locale_ruRU.lua`
@@ -73,12 +85,15 @@ another project.
 - `Addon/ForeverDots/ForeverDots.lua`
 - `Addon/ForeverDots/ForeverDots.toc`
 - `Addon/ForeverDots/README.txt`
+- `Api/BotLanguage.cpp`
+- `Api/BotLanguage.h`
 - `Api/BotSwim.h`
 - `Api/BotTrade.h`
 - `Api/BotTradeShop.cpp`
 - `Api/BotTradeShop.h`
 - `Api/ClassicSpec.h`
 - `Api/ClassicSupplies.cpp`
+- `Api/ClassicTalentBuilds.cpp`
 - `Api/ClassicTalentBuilds.h`
 - `Api/FollowDrop.h`
 - `Api/ForeignClassSpell.h`
@@ -91,6 +106,17 @@ another project.
 - `Api/TradeFlow.h`
 - `Api/VirtualSupply.h`
 - `Commands/TypedName.h`
+
+`Api/BotLanguage.cpp` and `Api/BotLanguage.h` are by Karrz and Tempritscher (OxideGer). Tempritscher agreed on
+2026-12-03 that his contributions are licensed GPL-2.0-or-later, on the condition that they stay credited to him under the
+username Tempritscher. Credit: Tempritscher (OxideGer) - BotLanguage.
+
+`Addon/ForeverBots/ForeverBots_Spec.lua` and `Api/ClassicTalentBuilds.cpp` are by Karrz and Scoon (Chicken Nugget Scoon). Scoon
+(Chicken Nugget Scoon) agreed 2026-12-03 that his contributions are licensed GPL-2.0-or-later. Credit: Scoon - Spec page and
+classic talent builds.
+
+`Addon/ForeverBots/ForeverBots.lua` is by Karrz, Scoon (Chicken Nugget Scoon) and Jabartik. Scoon (Chicken Nugget Scoon) and Jabartik
+agreed 2026-12-03 that their contributions are licensed GPL-2.0-or-later. Credit: Scoon and Jabartik - ForeverBots add-on.
 
 Keep these notices, and the copyright and licence headers that individual files carry, when
 redistributing. Source files of the module carry no per-file header unless they are listed in the section above

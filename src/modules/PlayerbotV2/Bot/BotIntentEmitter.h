@@ -4,11 +4,14 @@
 #pragma once
 
 #include "BotIntent.h"
+#include "SelfControl.h"
 #include "ObjectGuid.h"
 #include "GameTime.h"
+#include <source_location>
 #include <string>
 #include <utility>
 #include <type_traits>
+#include <source_location>
 
 namespace Playerbot {
 
@@ -49,6 +52,16 @@ public:
         { if (keep_out_denied(body.spell_id, body.target, false)) return false; }
         if constexpr (std::is_same_v<T, GroundTargetSpellIntent>)
         { float const point[2] = { body.x, body.y }; if (keep_out_denied(body.spell_id, ObjectGuid::Empty, false, point)) return false; }
+        // A self bot's player keeps this part of the play for himself (SelfControl.h): dropped like any refused emit, so the rotation
+        // falls through to its next rule. Every other bot has all features and skips this at once.
+        if (ai_ && self_denied(body))
+            return false;
+        // A self bot never uses the hearthstone or leaves its group on its own, whatever its features: those are the player's (scoon's
+        // idea, Polestar patch 12-01: a level 60 self bot hearthed out of AQ40 and went questing in Durotar). Its player's own orders
+        // ("hearth", "leave") do not come through here (BotCommandParser pushes them).
+        if constexpr (std::is_same_v<T, HearthIntent> || std::is_same_v<T, GroupLeaveIntent>)
+            if (self_keeps(std::is_same_v<T, HearthIntent> ? "hearthstone" : "leaving the group"))
+                return false;
         Intent i;
         i.id              = ++(*next_id_);
         i.bot_id          = bot_id_;
@@ -103,9 +116,9 @@ public:
     // saturating the intent executor and stalling the world thread.
     // Under the raid school rule the intent carries the target's avoided
     // schools, so the API holds the swing / Auto Shot / wand (see below).
-    bool start_attack(ObjectGuid target);
-    bool stop_attack(bool clear_ghost_combat = false)
-    { return emit(StopAttackIntent{clear_ghost_combat}); }
+    // `where` names the emitting line for the [victim_trace] log (the rule that picked or dropped the target); callers leave it out.
+    bool start_attack(ObjectGuid target, std::source_location where = std::source_location::current());
+    bool stop_attack(bool clear_ghost_combat = false, std::source_location where = std::source_location::current());
     // Raid school rule: on a target that avoids a school the pet deals
     // damage in (its melee = physical, its autocast damage spells), pet_attack
     // calls the pet off instead (react passive + follow, once per change) and
@@ -122,7 +135,8 @@ public:
     // direct=true = straight MovePoint spline, no pathfinding (committed
     // traversal-link crossings only — see MoveToIntent).
     // follow_drop=true: a pathed move toward the owner that takes the ledge when his floor is only reachable by a drop or a jump (API::move_to).
-    bool move_to(float x, float y, float z, bool run = true, bool direct = false, bool drop = false, bool follow_drop = false);
+    // max_walk > 0: a short step the bot takes only if the walk there is at most that long (API::move_to refuses a longer path).
+    bool move_to(float x, float y, float z, bool run = true, bool direct = false, bool drop = false, bool follow_drop = false, float max_walk = 0.f);
     // A move_to to ~(x,y,z) was already emitted in the last 1.5 s (the one move_to dedups, returning false). That is a move under way,
     // not a refusal: callers that count false results as path refusals ask this first.
     bool move_already_emitted(float x, float y, float z) const;
@@ -162,8 +176,9 @@ public:
     // clear_generators=true tears down stale MotionMaster generators (not just
     // the active spline) — see StopMovementIntent. Use it when a movement
     // target may have outlived its validity (e.g. on a cross-map teleport).
-    bool stop_movement(bool clear_generators = false)
-    { return emit(StopMovementIntent{clear_generators}); }
+    // The caller's file and line go with the stop, so the [move_churn] log can name the code that halts a walking bot.
+    bool stop_movement(bool clear_generators = false, std::source_location const site = std::source_location::current())
+    { return emit(StopMovementIntent{clear_generators, site.file_name(), site.line()}); }
     bool jump(float forward = 7.0f) { return emit(JumpIntent{forward}); }
     bool near_teleport_to(float x, float y, float z, float o = 0.0f, bool navmesh_point = false)
     { return emit(NearTeleportToIntent{x, y, z, o, navmesh_point}); }
@@ -177,6 +192,10 @@ public:
     bool hearth() { return emit(HearthIntent{}); }
     bool follow(ObjectGuid leader, float distance, float angle_radians = 0.0f)
     { return emit(FollowIntent{leader, distance, angle_radians}); }
+    // An owner formation's slot while the owner stands: one walk to it, or to a dry spot next to the owner when the slot is in the
+    // water beside a dock or a jetty (BotAI::dry_slot_for keeps the spot taken, so the rule knows where the bot is going).
+    bool formation_slot(ObjectGuid leader, float distance, float angle_radians)
+    { return emit(FollowIntent{leader, distance, angle_radians, /*slot_walk*/ true}); }
 
     bool say(std::string text) { return emit(ChatIntent{PartyChatIntent{std::move(text)}}); }
     bool raid_say(std::string text) { return emit(ChatIntent{RaidChatIntent{std::move(text)}}); }
@@ -479,8 +498,77 @@ public:
     void hold_casts_for_mana_item();
     void end_mana_break();
 
+    // A self bot's player has this feature on (SelfControl.h); every other bot has all. For the gates that sit at the rule rather
+    // than at an intent kind (the potion pickers in State_InCombat).
+    bool self_allows(SelfControl::Mask feature) const { return SelfControl::Allows(self_features_now(), feature); }
+
 private:
     bool push(Intent i);
+
+    // ---- Self bot features (SelfControl.h) ----
+    // The features an intent needs, by its kind; casts and attacks by their spell and target (self_spell_need / fight_start).
+    template <class T>
+    bool self_denied(T const& body) const
+    {
+        SelfControl::Mask const have = self_features_now();
+        if (have == SelfControl::kAll)
+            return false;
+        using W = std::decay_t<decltype(WrapForIntentBody(std::declval<T>()))>;
+        using SelfControl::IntentKind;
+        SelfControl::Mask need = 0;
+        if constexpr (std::is_same_v<W, MoveToIntent> || std::is_same_v<W, TeleportToIntent> || std::is_same_v<W, NearTeleportToIntent> ||
+                      std::is_same_v<W, StopMovementIntent> || std::is_same_v<W, JumpIntent> || std::is_same_v<W, MountIntent> ||
+                      std::is_same_v<W, DismountIntent> || std::is_same_v<W, HearthIntent> || std::is_same_v<W, FollowIntent> ||
+                      std::is_same_v<W, UnstuckIntent> || std::is_same_v<W, EnterVehicleIntent> || std::is_same_v<W, ExitVehicleIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Move, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, FlyToNodeIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Travel, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, InteractWithNpcIntent> || std::is_same_v<W, GossipSelectIntent> ||
+                           std::is_same_v<W, UseObjectIntent> || std::is_same_v<W, QuestAcceptIntent> ||
+                           std::is_same_v<W, QuestCompleteIntent> || std::is_same_v<W, QuestAbandonIntent> ||
+                           std::is_same_v<W, QuestSharedAcceptIntent> || std::is_same_v<W, ResolveJunkQuestsIntent> ||
+                           std::is_same_v<W, TrainerBuySpellIntent> || std::is_same_v<W, TrainerBuyAllIntent> ||
+                           std::is_same_v<W, BankDepositItemIntent> || std::is_same_v<W, BankWithdrawItemIntent> ||
+                           std::is_same_v<W, BindHomebindIntent> || std::is_same_v<W, DiscoverTaxiNodeIntent> ||
+                           std::is_same_v<W, GuildBankDepositMoneyIntent> || std::is_same_v<W, GuildBankWithdrawMoneyIntent> ||
+                           std::is_same_v<W, GuildBankDepositItemIntent> || std::is_same_v<W, GuildBankWithdrawItemIntent> ||
+                           std::is_same_v<W, MailIntent> || std::is_same_v<W, AuctionIntent> || std::is_same_v<W, VendorIntent> ||
+                           std::is_same_v<W, EconomyIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Npc, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, LootIntent> || std::is_same_v<W, LootRollIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Loot, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, StartAttackIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Attack, fight_start(body.target, false), on_selection(body.target));
+        else if constexpr (std::is_same_v<W, PetAttackIntent>)
+            need = SelfControl::IntentNeed(IntentKind::PetAttack, fight_start(body.target, false), on_selection(body.target));
+        else if constexpr (std::is_same_v<W, FaceTargetIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Face, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, EquipItemIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Equip, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, DismissPetIntent> || std::is_same_v<W, HunterPetIntent>)
+            need = SelfControl::IntentNeed(IntentKind::PetManage, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, CastSpellIntent>)
+            need = self_spell_need(body.spell_id, body.target, false, false);
+        else if constexpr (std::is_same_v<W, PetCastSpellIntent>)
+            need = self_spell_need(body.spell_id, body.target, true, false);
+        else if constexpr (std::is_same_v<W, GroundTargetSpellIntent>)
+            need = self_spell_need(body.spell_id, ObjectGuid::Empty, false, true);
+        return !SelfControl::Allows(have, need);
+    }
+    SelfControl::Mask self_features_now() const;
+    // True for a self bot (its snapshot says so), and then [self_keep] in Playerbot.log: its rule wanted the hearthstone or to
+    // leave the group (logged at most once a minute per bot). In the .cpp: BotSnapshot is only forward-declared here.
+    bool self_keeps(char const* what) const;
+    // SelfControl::SpellNeed with the facts of this spell (SpellInfo) and target (snapshot).
+    SelfControl::Mask self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const;
+    // How an attack on the target (its victim or selection when none is named; anything for a ground spell) stands to the fight:
+    // New when neither the bot nor the target is in combat yet, AttacksMe when the target is one of the bot's attackers or its
+    // victim is the bot, Ongoing otherwise.
+    SelfControl::FightStart fight_start(ObjectGuid target, bool ground) const;
+    // The target is the player's own selection (BotSnapshot combat.current_target): what a self bot with Targeting off may attack.
+    bool on_selection(ObjectGuid target) const;
+    // The target is an enemy in sight that is casting right now (for the interrupt gate).
+    bool target_casting(ObjectGuid target) const;
     // Raid school rule gate for cast()/cast_rank(); see set_school_source.
     bool school_blocked(uint32 spell_id, ObjectGuid target);
     // The owner's crowd-control orders ("@warlock no fear", "off cc"; CcDeny.h): a spell of a kind the snapshot's cc_deny holds is
@@ -509,6 +597,8 @@ private:
     uint8 pet_hold_mask(ObjectGuid target) const;
     // Calls the pet off `target` (passive + follow) unless already held there.
     bool hold_pet(ObjectGuid target, uint8 mask);
+    // [victim_trace]: which line starts or stops the attack while the bot fights (see BotIntentEmitter.cpp).
+    void trace_victim(char const* what, ObjectGuid target, std::source_location const& where) const;
 
     IntentQueue* queue_;
     BotId        bot_id_;

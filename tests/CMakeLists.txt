@@ -36,12 +36,15 @@ if(NOT BUILD_PLAYERBOT_V2)
     ClassicBotMigrations.cpp
     ClassicGuildAskText.cpp
     ClassicBotLocale.cpp
+    ClassicBotLocaleLangs.cpp
+    ClassicBotLocaleNames.cpp
     ClassicCompanionLeash.cpp
     ClassicHirePolicy.cpp
     ClassicMeleeReach.cpp
     ClassicFalseCombatEscape.cpp
     ClassicFollowDrop.cpp
     ClassicBotSwim.cpp
+    ClassicFormation.cpp
     ClassicGroupControl.cpp
     ClassicGroupFight.cpp
     ClassicGroupOrderText.cpp
@@ -50,10 +53,12 @@ if(NOT BUILD_PLAYERBOT_V2)
     ClassicAoeDeny.cpp
     ClassicCompanionDelete.cpp
     ClassicHumanLogin.cpp
+    ClassicSelfControl.cpp
     ClassicInstanceFullHold.cpp
     ClassicArmorSwapGate.cpp
     ClassicArmorTypeFit.cpp
     ClassicBotCustomizationRoll.cpp
+    ClassicBotCreatorRules.cpp
     ClassicBotListedGroupPlan.cpp
     ClassicLfgRoleGap.cpp
     ClassicDungeonFinderPlan.cpp
@@ -70,7 +75,10 @@ if(NOT BUILD_PLAYERBOT_V2)
     ClassicReactionWake.cpp
     ClassicBotSize.cpp
     ClassicPlacement.cpp
-    ClassicWorldPvp.cpp)
+    ClassicWorldPvp.cpp
+    ClassicTownErrand.cpp
+    ClassicAhLive.cpp
+    AiWorkerPoolUnregister.cpp)
   foreach(_test_source ${TESTS_MODULE_ONLY_SOURCES})
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/game/${_test_source} PROPERTIES HEADER_FILE_ONLY TRUE)
   endforeach()

@@ -169,6 +169,11 @@ public:
     // craft reagents are commodities and land here, not in buyable_listings.
     std::vector<BotSnapshot::BuyableCommodity> const& buyable_commodities() const
     { return s_->auction.buyable_commodities; }
+    // Gear upgrades on sale where the bot stands at an auctioneer, best gain first (idle:ah_buy_upgrade).
+    std::vector<BotSnapshot::UpgradeListing> const& upgrade_listings() const
+    { return s_->auction.upgrade_listings; }
+    // Fishing where the bot stands (idle:fishing).
+    FishingState const& fishing() const { return s_->fishing; }
     ObjectGuid quest_share_sender() const { return s_->social_events.quest_share_sender; }
     uint32 shared_quest_id()       const { return s_->social_events.shared_quest_id; }
     uint16 food_drink_count()      const { return s_->consumables.food_drink_count; }
@@ -438,6 +443,8 @@ public:
     // is the opening-wait timeout.
     enum class ThreatHold : uint8 { None, TankOpening, OverThreat, ShieldUp };
     ThreatHold threat_hold(ObjectGuid target, float opening_lead, float max_ratio) const;
+    // A self bot's player has these SelfControl features on (SelfControl.h); every other bot has all.
+    bool self_allows(uint32 features) const { return (s_->self_features & features) == features; }
     // Tank helper (LooseAttackersTrigger): nearest live enemy within `range`
     // whose victim is a NON-TANK group member - the mobs a tank must taunt
     // or pick up. loose_attackers_within counts them (the owner: Challenging

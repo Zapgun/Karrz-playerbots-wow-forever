@@ -1,6 +1,8 @@
 #include "BotComposition.h"
 
 #include "BotNamePool.h"
+#include "BotLocaleNamePicker.h"
+#include "Random.h"
 #include "SkyborneIsle.h"
 #include "../Bot/ClassTables.h"   // IsVanillaRealm
 #include "CharacterCache.h"
@@ -187,11 +189,31 @@ uint8 PickFromClassWeights(std::vector<ClassWeight> const& v)
     return 0;
 }
 
+// A vanilla realm draws its races as live players are seen on Forever (14 sniffs, 12-11: 5,827 players, per mille of each
+// faction). Horde: undead 378, orc 293, tauren 141, troll 124, Skyborne 70. Alliance (717 seen): night elf 425, human 272,
+// dwarf 147, gnome 94, Skyborne 64.
+constexpr std::array<RaceWeight, 5> kVanillaAllianceRaces = { {
+    { RACE_NIGHTELF, 425 }, { RACE_HUMAN, 272 }, { RACE_DWARF, 147 }, { RACE_GNOME, 94 }, { Fleet::Skyborne::kRaceAlliance, 64 },
+} };
+constexpr std::array<RaceWeight, 5> kVanillaHordeRaces = { {
+    { RACE_UNDEAD_PLAYER, 378 }, { RACE_ORC, 293 }, { RACE_TAUREN, 141 }, { RACE_TROLL, 124 }, { Fleet::Skyborne::kRaceHorde, 70 },
+} };
+
 // Faction-bias for race weights. Some races (Dracthyr) split — picked here
 // after the faction is chosen.
 uint8 PickRace(Faction f)
 {
     std::vector<RaceWeight> v;
+    if (::Playerbot::IsVanillaRealm())
+    {
+        if (f == Faction::Alliance)
+            v.assign(kVanillaAllianceRaces.begin(), kVanillaAllianceRaces.end());
+        else
+            v.assign(kVanillaHordeRaces.begin(), kVanillaHordeRaces.end());
+        std::erase_if(v, [](RaceWeight const& rw) { return !IsRaceOnRealm(rw.race); });
+        if (!v.empty())
+            return PickFromRaceWeights(v);
+    }
     if (f == Faction::Alliance)
     {
         // Build Alliance set + Dracthyr_Alliance bolt-on.
@@ -466,6 +488,11 @@ BotComposition::Pick BotComposition::Roll(uint8 race_hint, uint8 cls_hint,
         // CHAR_NAME_THREE_CONSECUTIVE.
         static bool const surnames_enabled =
             sConfigMgr->GetBoolDefault("Playerbot.Names.Surnames", true, true);
+        // The language name list comes first (Playerbot.Localization.NameLocale: deDE gives German names, ...); the race and
+        // generic database pools and the syllable generator stay behind it for a list that is off or used up. A list name gets a
+        // surname from its own language's list ("Haudruff Bierbauch", "Нагибатор Пивоваров"); an English list name half the
+        // time from the English list and otherwise from the race surnames of the database, like a pool name.
+        Locale::Lang name_lang = Locale::Lang::Count;
         if (!name_hint.empty())
         {
             // "Name Surname" typed in full is honoured as-is (the surname
@@ -480,6 +507,7 @@ BotComposition::Pick BotComposition::Roll(uint8 race_hint, uint8 cls_hint,
         }
         else
         {
+            p.name = Fleet::LocaleNamePicker::Pick(p.gender, &name_lang);
             // A pool name is checked as RollUniqueName checks its own: the pool was filtered for length and letters, not for the
             // client's reserved names (NamesReserved: lore names such as Zuljin), and the character create refuses those. A refused
             // name was popped and marked used, so the next one is drawn (TestPlayer rotgrip-1121: `.bot add priest healer` failed
@@ -500,7 +528,12 @@ BotComposition::Pick BotComposition::Roll(uint8 race_hint, uint8 cls_hint,
         }
         if (p.name.empty()) { ++fail_empty_name; continue; }
         if (surnames_enabled && p.surname.empty())
-            p.surname = Fleet::BotNamePool::AcquireSurname(race, p.gender);
+        {
+            if (name_lang != Locale::Lang::Count && (name_lang != Locale::Lang::En || urand(0, 1) == 0))
+                p.surname = Fleet::LocaleNamePicker::PickSurname(name_lang, p.gender);
+            if (p.surname.empty() && (name_lang == Locale::Lang::Count || name_lang == Locale::Lang::En))
+                p.surname = Fleet::BotNamePool::AcquireSurname(race, p.gender);
+        }
         return p;
     }
 

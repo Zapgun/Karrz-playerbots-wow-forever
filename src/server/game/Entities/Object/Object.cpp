@@ -19,7 +19,9 @@
 #include "BattlefieldMgr.h"
 #include "CellImpl.h"
 #include "CinematicMgr.h"
+#include "ClassicLegacyPerks.h"
 #include "CombatLogPackets.h"
+#include "CombatLogWatch.h"
 #include "Corpse.h"
 #include "CreatureGroups.h"
 #include "DB2Stores.h"
@@ -1037,6 +1039,50 @@ bool WorldObject::CanDetectStealthOf(WorldObject const* obj, bool checkAlert) co
     float combatReach = 0.0f;
 
     Unit const* unit = ToUnit();
+
+    // Classic: a creature sees a stealthed unit much closer than a player does. Measured on Classic with sniffed positions
+    // (vMaNGOS Unit::CanDetectStealthOf, its test results): a stealthed unit is always seen within 1.5 yd, whatever the reach;
+    // otherwise a creature sees it at 5/6 yd plus 5/6 yd per level it has over it (doubled past 3 levels; 5 stealth or detect
+    // points = 1 level), at most 30 yd, 9 yd less when it is behind; it turns to look (alert) up to 5 yd further. A same-level
+    // rogue in Stealth is seen in front only within 1.5 yd. The formula below is the player's (30 points start, 0.3 yd per
+    // point), with which a level 11 creature saw a level 11 rogue from 7.5 yd plus its reach, so a rogue who walked up to Pick
+    // Pocket it from the front was attacked at once (Discord, lostintherealm 2026-12-10, Fargodeep Mine).
+    if (Creature const* creature = ToCreature())
+    {
+        if (Unit const* target = obj->ToUnit())
+        {
+            if (distance < 1.5f)
+                return true;
+
+            for (uint32 i = 0; i < TOTAL_STEALTH_TYPES; ++i)
+            {
+                if (!(obj->m_stealth.GetFlags() & (1 << i)))
+                    continue;
+
+                if (creature->HasAuraTypeWithMiscvalue(SPELL_AURA_DETECT_STEALTH, i))
+                    return true;
+
+                int32 const detectSkill = int32(creature->GetLevelForTarget(target)) * 5 + m_stealthDetect.GetValue(StealthType(i));
+                int32 const stealthSkill = obj->m_stealth.GetValue(StealthType(i));
+                int32 const levelDiff = int32(creature->GetLevelForTarget(target)) - int32(target->GetLevelForTarget(creature));
+                float yardsPerLevel = 5.0f / 6.0f;
+                if (levelDiff > 3)
+                    yardsPerLevel *= 2.0f;
+
+                float visibleDistance = std::clamp(5.0f / 6.0f + float(detectSkill - stealthSkill) * yardsPerLevel / 5.0f, 0.0f, 30.0f);
+                if (!HasInArc(float(M_PI), obj))
+                    visibleDistance -= 9.0f;
+
+                if (checkAlert)
+                    visibleDistance += 5.0f;
+
+                if (distance > visibleDistance)
+                    return false;
+            }
+            return true;
+        }
+    }
+
     if (unit)
         combatReach = unit->GetCombatReach();
 
@@ -1148,6 +1194,9 @@ void WorldObject::SendCombatLogMessage(WorldPackets::CombatLog::CombatLogServerP
 
     Trinity::MessageDistDeliverer<CombatLogSender> notifier(this, combatLogSender, GetVisibilityRange());
     Cell::VisitWorldObjects(this, notifier, GetVisibilityRange());
+
+    // GMs watching a unit or group here from afar (.gm combatlog); returns at once while nobody watches
+    CombatLogWatch::Deliver(this, combatLog);
 }
 
 void WorldObject::SetMap(Map* map)
@@ -1791,7 +1840,13 @@ int32 WorldObject::ModSpellDuration(SpellInfo const* spellInfo, WorldObject cons
         if (Player const* targetPlayer = unitTarget->ToPlayer())
         {
             // Gourmand 1225499: beneficial effects from eating food last longer (Well Fed buffs: food icon 136000, Well Fed XP Boost)
-            if (spellInfo->IconFileDataId == 136000 || spellInfo->Id == 1243969)
+            // The Classic 1.60 foods' own Well Fed buffs carry icon 133943 (spell_misc_food), which three spells of unclear origin share,
+            // so they are listed by id (every "Well Fed" with that icon in the 70790 client data). Without them Gourmand only lengthened
+            // the old foods' buffs (Discord, 6_1_8_8_1 2026-11-20).
+            static constexpr uint32 ClassicWellFedSpells[] = { 1225778, 1225779, 1225780, 1225782, 1248406, 1248420, 1248421, 1248422,
+                1248688, 1249519, 1249520, 1249521, 1249523, 1249907, 1249926, 1249927, 1283082, 1294007, 1302064, 1319310 };
+            if (spellInfo->IconFileDataId == 136000 || spellInfo->Id == 1243969
+                || std::ranges::find(ClassicWellFedSpells, spellInfo->Id) != std::end(ClassicWellFedSpells))
                 if (int32 pct = targetPlayer->GetClassicLegacyPerkAmount(1225499, EFFECT_0))
                     AddPct(duration, pct);
 
@@ -1800,6 +1855,11 @@ int32 WorldObject::ModSpellDuration(SpellInfo const* spellInfo, WorldObject cons
                 1230552, 1230587, 1283701, 1294877 };
             if (std::ranges::find(CampBenefitSpells, spellInfo->Id) != std::end(CampBenefitSpells))
                 if (int32 pct = targetPlayer->GetClassicLegacyPerkAmount(1225502, EFFECT_1))
+                    AddPct(duration, pct);
+
+            // Conquering Hero 1225506: "Beneficial effects you gain from celebrating the defeat of bosses gain $s1% increased duration."
+            if (ClassicLegacyPerks::IsBossCelebrationBuff(spellInfo->Id))
+                if (int32 pct = targetPlayer->GetClassicLegacyPerkAmount(ClassicLegacyPerks::CONQUERING_HERO, EFFECT_0))
                     AddPct(duration, pct);
         }
 
@@ -1977,6 +2037,20 @@ SpellMissInfo WorldObject::MagicSpellHitResult(Unit* victim, SpellInfo const* sp
         int32 deflect_chance = victim->GetTotalAuraModifier(SPELL_AURA_DEFLECT_SPELLS) * 100.0f;
         if (deflect_chance > 0 && rand < (tmp += deflect_chance))
             return SPELL_MISS_DEFLECT;
+
+        // SPELL_AURA_ALLOW_BLOCKING_SPELLS (Classic 1.60 Shieldsworn 1328551: "allowing you to Block spells"): a damaging spell from the
+        // front is blocked with the melee block chance, unless the victim is casting (it cannot block a melee hit then either); the
+        // shield block value comes off its damage (Unit::CalculateSpellDamageTaken)
+        if (victim->HasAuraType(SPELL_AURA_ALLOW_BLOCKING_SPELLS) && !spellInfo->HasAttribute(SPELL_ATTR8_NO_ATTACK_BLOCK)
+            && !victim->IsNonMeleeSpellCast(false, false, true) && spellInfo->HasEffect(SPELL_EFFECT_SCHOOL_DAMAGE))
+        {
+            if (Unit const* caster = ToUnit())
+            {
+                int32 const blockChance = int32(caster->GetUnitBlockChance(BASE_ATTACK, victim) * 100.0f);
+                if (blockChance > 0 && rand < (tmp += blockChance))
+                    return SPELL_MISS_BLOCK;
+            }
+        }
     }
 
     return SPELL_MISS_NONE;
@@ -2025,6 +2099,12 @@ SpellMissInfo WorldObject::SpellHitResult(Unit* victim, SpellInfo const* spellIn
 
     if (spellInfo->HasAttribute(SPELL_ATTR3_ALWAYS_HIT))
         return SPELL_MISS_NONE;
+
+    // A playerbot raid tank's taunt lands (ThreatManager::SetTauntNeverMisses): immunity and reflect above still apply.
+    if (Unit const* caster = ToUnit())
+        if (caster->GetThreatManager().GetTauntNeverMisses() &&
+            (spellInfo->HasAura(SPELL_AURA_MOD_TAUNT) || spellInfo->HasEffect(SPELL_EFFECT_ATTACK_ME)))
+            return SPELL_MISS_NONE;
 
     switch (spellInfo->DmgClass)
     {

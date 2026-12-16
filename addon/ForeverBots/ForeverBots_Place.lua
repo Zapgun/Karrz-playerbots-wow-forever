@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
 --[[
 ForeverBots_Place: the Positions tab of the main window (after World bots). Pick a shape and the bots, then send them: they run to
 their spots in that shape where you stand (or round your target) and stay there, also after a fight (they walk back to their own
@@ -323,6 +324,7 @@ function ns.BuildPlace(p, helpers)
     local okC, cur = pcall(CreateFrame, "Button", nil, p, "UIPanelButtonTemplate,SecureActionButtonTemplate")
     if not (okC and cur) then cur = CreateFrame("Button", nil, p, "UIPanelButtonTemplate") end
     cur:SetSize(58, 22)
+    if ns.Theme then ns.Theme.Mark(cur) end
     cur:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -228)
     cur:SetText(L["short:Set"])
     if cur:GetFontString() then cur:GetFontString():SetFontObject("GameFontNormalSmall") end

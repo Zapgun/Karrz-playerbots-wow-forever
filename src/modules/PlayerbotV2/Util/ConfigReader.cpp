@@ -38,7 +38,7 @@ void ConfigReader::refresh()
 
     // B-1 observability: playerbot.conf is layered with override=true, so
     // a Playerbot.* key edited in worldserver.conf is silently beaten by
-    // the same key in playerbot.conf — operators repeatedly chased "my
+    // the same key in playerbot.conf â€” operators repeatedly chased "my
     // TotalTarget change does nothing". State the effective values and
     // the precedence once per load/reload so the log answers it.
     TC_LOG_INFO("playerbot.v2",
@@ -85,7 +85,7 @@ void ConfigReader::apply_from_loaded_config()
     // (ACCESS_VIOLATION in Build->objective_blacklisted, serial AND parallel) was
     // ultimately ABI SKEW: another session's uncommitted BotAI.h change (added
     // quest_mem_mtx_ + 5 maps, changing BotAI's layout) was only partially picked
-    // up by incremental builds — 317 playerbot .obj remained compiled against the
+    // up by incremental builds â€” 317 playerbot .obj remained compiled against the
     // OLD layout, so TUs disagreed on objective_blacklist_'s offset -> garbage
     // read. Fixed by a clean recompile of all playerbot TUs. The genuine parallel
     // concern (concurrent Registry().ai() rehash) was separately fixed by
@@ -133,6 +133,11 @@ void ConfigReader::apply_from_loaded_config()
     random_personality_  = c.GetBoolDefault("Playerbot.V2.RandomPersonality", true, true);
     archetype_enabled_   = c.GetBoolDefault("PlayerbotV2.Archetype.Enabled", true, true);
     economy_buy_enabled_ = c.GetBoolDefault("PlayerbotV2.Economy.BuyEnabled", true, true);
+    economy_buy_upgrades_ = c.GetBoolDefault("PlayerbotV2.Economy.BuyUpgrades", true, true);
+    world_mount_long_walks_ = c.GetBoolDefault("Playerbot.World.MountLongWalks", false, true);
+    world_fishing_ = c.GetBoolDefault("Playerbot.World.Fishing", false, true);
+    world_fishing_share_ = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.World.FishingShare", 25, true), 0, 100));
+    world_quest_parties_ = c.GetBoolDefault("Playerbot.World.QuestParties", false, true);
     economy_bot_auctions_enabled_ = c.GetBoolDefault("PlayerbotV2.Economy.BotAuctions", false, true);
     classic_class_supplies_ = c.GetBoolDefault("PlayerbotV2.Classic.ClassSupplies", true, true);
     economy_max_reagent_vendor_multiple_ = static_cast<uint32>(
@@ -346,6 +351,7 @@ void ConfigReader::apply_from_loaded_config()
     }
     lfg_bot_groups_max_       = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.Lfg.BotGroups.Max", 25, true), 0, 40));
     lfg_bot_groups_max_bots_  = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.Lfg.BotGroups.MaxBots", 150, true), 0, 400));
+    lfg_bot_groups_login_offline_ = c.GetBoolDefault("Playerbot.Lfg.BotGroups.LoginOffline", false, true);
     lfg_bot_groups_category_  = uint32(std::max<int32>(c.GetIntDefault("Playerbot.Lfg.BotGroups.Category", 2, true), 0));
     lfg_bot_groups_min_seconds_ = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.Lfg.BotGroups.MinMinutes", 5, true), 1, 120)) * 60;
     lfg_bot_groups_max_seconds_ = std::max(lfg_bot_groups_min_seconds_,
@@ -357,8 +363,8 @@ void ConfigReader::apply_from_loaded_config()
         "205312:34:24:32,205568:90:29:38,205824:47:29:38,206080:189:30:38,206336:129:37:46,206592:70:41:51,"
         "206848:209:44:54,207104:349:46:55,207360:109:50:60,207616:230:52:60,207872:229:55:60,208128:429:54:60,"
         "208384:429:56:60,208640:429:56:60,208896:329:58:60,211712:189:36:44,211968:189:38:46,212224:189:33:41,"
-        "214272:229:59:60:10,228864:2998:26:33,229120:2999:15:22,229632:3065:13:20,506368:3001:58:60,506624:2974:55:60,"
-        "506880:2994:48:55,508160:2970:35:42,508416:3039:40:47";
+        "214272:229:59:60:10,228864:2998:26:33,229120:2999:15:22,229376:2959:28:35,229632:3065:13:20,506368:3001:58:60,"
+        "506624:2974:55:60,506880:2994:48:55,508160:2970:35:42,508416:3039:40:47";
     lfg_bot_groups_activities_ = V2::ParseListedActivities(c.GetStringDefault("Playerbot.Lfg.BotGroups.Activities", kDefaultListedActivities, true));
     lfg_finder_enable_        = c.GetBoolDefault("Playerbot.Lfg.Finder.Enable", true, true);
     // empty = the doors named in DungeonFinderPlan.h

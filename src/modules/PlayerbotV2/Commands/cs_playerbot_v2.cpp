@@ -34,6 +34,7 @@
 #include "Pet.h"                  // .playerbot petprobe
 #include "CharmInfo.h"            // .playerbot petprobe
 #include "../Fleet/PlayerCraftOrders.h"   // .playerbot craftfor
+#include "../Fleet/GuildOrders.h"         // .playerbot orderfor / orders / orderpick
 #include "../Bot/BotBridge.h"           // .playerbot bridgeask
 #include "GameTime.h"
 #include "MotionMaster.h"
@@ -52,12 +53,18 @@
 #include "LfgBotFill.h"
 #include "Fleet/AutoRaid.h"    // a raid made for one more member may go back to a party
 #include "HireHooks.h"       // hired bots (Hire/ module): asked only through Fleet::Hiring()
+#include "Bot/Guide/GuideFollower.h"   // .playerbot self guide (Scoon's Polestar patch)
+#include "Bot/World/ZonePicker.h"     // VanillaLevelPlaces: .playerbot self quest (Scoon's Polestar patch)
+#include <cstdlib>                    // std::strtoul: .playerbot self quest until
+#include "Creator/BotCreatorService.h"   // ForeverBot Creator: .bot create / namecheck / rename / surname / appearance / randomize
 #include "Bot/ClassTables.h"
 #include "StringFormat.h"
 #include "PlayerbotMovement.h"  // BotMovement::SafeTeleport for GM summonall
 #include "RBAC.h"
 #include "SpellHistory.h"
 #include "World.h"
+#include "Bot/SelfControl.h"
+#include "Session/SelfBotController.h"
 #include "Bot/Battleground/BgTeamCoordinator.h"
 #include "Bot/Dungeon/PveGroupCoordinator.h"
 #include "LFGMgr.h"
@@ -72,12 +79,14 @@
 #include "Fleet/BotCharacterFactory.h"
 #include "Fleet/BotComposition.h"
 #include "Fleet/BotIdentityRegistry.h"
+#include "Fleet/BotNamePool.h"
 #include "Fleet/BotPopulationManager.h"
 #include "Fleet/BotSize.h"
 #include "Fleet/InstanceGroupCap.h"
 #include "Fleet/BotSetupPipeline.h"
 #include "Fleet/CompanionDelete.h"
 #include "Fleet/OwnerRegistry.h"
+#include "Fleet/SkyborneIsle.h"
 #include "Bot/Gear/OwnedGearPolicy.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotCommandParser.h"   // ApplyLeadOrder for `.bot lead`
@@ -112,6 +121,7 @@
 #include "SpellAuraEffects.h"
 #include "TemporarySummon.h"          // .playerbot bugprobe
 #include "CreatureAI.h"               // .playerbot bugprobe
+#include "PassiveAI.h"                // .playerbot casttest delay=: the dummy that books every hit
 #include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -141,6 +151,42 @@ using namespace Trinity::ChatCommands;
 
 namespace
 {
+// .playerbot casttest delay=<seconds>: what the dummy took, per spell, over the whole run and the seconds after it. A bolt lands after
+// its travel time and a damage over time spell ticks for seconds, both long after the casttest line read the dummy's health.
+struct CastTestDamageBook
+{
+    std::map<uint32, std::pair<uint64, uint32>> BySpell;   // spell id -> damage, hits
+    uint64 White = 0;
+    uint32 WhiteHits = 0;
+};
+
+class CastTestRecorderAI : public NullCreatureAI
+{
+public:
+    CastTestRecorderAI(Creature* creature, std::shared_ptr<CastTestDamageBook> book) : NullCreatureAI(creature), _book(std::move(book)) { }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo)
+        {
+            std::pair<uint64, uint32>& entry = _book->BySpell[spellInfo->Id];
+            entry.first += damage;
+            ++entry.second;
+        }
+        else
+        {
+            _book->White += damage;
+            ++_book->WhiteHits;
+        }
+        // the dummy stays up for the whole run: the hit is booked in full, the dummy keeps one health point
+        if (damage >= me->GetHealth())
+            damage = uint32(me->GetHealth() - 1);
+    }
+
+private:
+    std::shared_ptr<CastTestDamageBook> _book;
+};
+
 // Resolve a character name to its low GUID (== BotId). Works for both online
 // and offline characters by falling back to sCharacterCache. Returns 0 when
 // no character with that name exists. This lets GMs run `.playerbot mark
@@ -691,13 +737,26 @@ public:
 
     std::span<ChatCommandBuilder const> GetCommands() const override
     {
+        static ChatCommandTable creatorTable =
+        {
+            { "help",          HandleCreatorHelp,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "inspect",       HandleCreatorInspect,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "audit",         HandleCreatorAudit,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "stats",         HandleCreatorStats,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "reload",        HandleCreatorReload,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "transfer",      HandleCreatorTransfer, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+        };
         static ChatCommandTable v2Table =
         {
             { "inspect",       HandleInspect,       rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "surnames",      HandleSurnames,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // backfill bot last names (scoon)
             // Dev checks that need no client logged in (GM console / SOAP): can a player's bags take an item, a craft order as if
             // a player whispered it, and a line to a bot through the bot bridge as if said in party.
             { "canstore",      HandleCanStore,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "craftfor",      HandleCraftFor,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "orderfor",      HandleOrderFor,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "orders",        HandleOrders,        rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "orderpick",     HandleOrderPick,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "bridgeask",     HandleBridgeAsk,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "status",        HandleStatus,        rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "activity",      HandleActivity,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -800,6 +859,8 @@ public:
             { "pathcompare",   HandlePathCompare,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "terrainprofile",HandleTerrainProfile,rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "meta",          HandleMeta,          rbac::RBAC_PERM_COMMAND_GM, Console::No  },
+            // ForeverBot Creator administration (GM only): help, inspect, audit, stats, reload, transfer.
+            { "creator",       creatorTable },
             // Player-facing â gated to RBAC_PERM_JOIN_NORMAL_BG (the
             // "is a regular player" perm every account has by default)
             // so a normal user can summon their own alts without GM
@@ -817,8 +878,17 @@ public:
         static ChatCommandTable botTable =
         {
             { "about",         HandleBotAbout,      rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::Yes },
+            // ForeverBot Creator (by Tempritscher / OxideGer, Creator/README.md): every player, for their own companions only. Off until
+            // Playerbot.Creator.Enable = 1; each one goes through Creator::BotCreatorService, which checks ownership, limits and costs.
+            { "create",        HandleBotCreate,     rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "namecheck",     HandleBotNameCheck,  rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "rename",        HandleBotRename,     rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "surname",       HandleBotSurname,    rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "appearance",    HandleBotAppearance, rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "randomize",     HandleBotRandomize,  rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
             { "addon",         HandleBotAddonHello, rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No },
             { "add",           HandleBotAdd,        rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "self",          HandleSelf,          rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },   // Scoon: the ForeverBots self panel
             { "lfg",           HandleBotLfg,        rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
             { "dungeon",       HandleBotDungeon,    rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
             // Every player: `.bot lead [on|pause|off]` hands the lead of a 5-man dungeon to the caller's tank bot and back.
@@ -904,6 +974,67 @@ public:
         return true;
     }
 
+    // `.playerbot orderfor <requester> <bot> <order>`: `requester` whispers the guild order ("order copper ore 5", "order list",
+    // "order cancel") to `bot`, as a player would. The usual checks apply (same guild, bot free, Playerbot.GuildOrders.Enable), so a run
+    // with two bots of one guild tests the whole flow without a client. Answers and progress go to the [guild_order] log lines.
+    static bool HandleOrderFor(ChatHandler* handler, std::string requester, std::string bot, Tail text)
+    {
+        Player* r = ObjectAccessor::FindConnectedPlayerByName(requester);
+        Player* b = ObjectAccessor::FindConnectedPlayerByName(bot);
+        std::string order(text);
+        if (!r || !b || order.empty())
+        {
+            handler->SendSysMessage("Usage: .playerbot orderfor <requester> <bot> order <item> [count] | order list | order cancel (both online)");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        if (order.rfind("order", 0) != 0)
+            order = "order " + order;
+        if (!Playerbot::V2::GuildOrders::IsOrderText(order))
+        {
+            handler->SendSysMessage("Guild orders are off (Playerbot.GuildOrders.Enable = 0) or that is not an order.");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        Playerbot::V2::GuildOrders::Submit(r->GetGUID(), b->GetGUID(), order);
+        handler->PSendSysMessage("%s -> %s: \"%s\" queued (see the [guild_order] lines, then .playerbot orders)", r->GetName().c_str(),
+                                 b->GetName().c_str(), order.c_str());
+        return true;
+    }
+
+    // `.playerbot orders`: one line per running guild order (item, count, spot, distance, state, times).
+    static bool HandleOrders(ChatHandler* handler)
+    {
+        std::vector<uint64> const bots = Playerbot::V2::GuildOrders::OrderBots();
+        if (bots.empty())
+            handler->SendSysMessage("No guild orders running.");
+        for (uint64 id : bots)
+        {
+            std::string name = std::to_string(id);
+            sCharacterCache->GetCharacterNameByGuid(ObjectGuid::Create<HighGuid::Player>(id), name);
+            std::string const line = name + ": " + Playerbot::V2::GuildOrders::Describe(id);
+            handler->SendSysMessage(line.c_str());
+            TC_LOG_INFO("playerbot.v2", "[guild_order] status {}", line);
+        }
+        return true;
+    }
+
+    // `.playerbot orderpick <item id>`: an online world bot that can gather the item (skill, free, a patch on its continent), or for an
+    // item no node gives any free world bot (the order then plans a hunt), and an online member of its guild, ready for `.playerbot orderfor <requester> <bot> order <item> <count>`.
+    static bool HandleOrderPick(ChatHandler* handler, uint32 item)
+    {
+        std::string bot, requester, why;
+        if (!Playerbot::V2::GuildOrders::PickTestPair(item, bot, requester, why))
+        {
+            handler->PSendSysMessage("No pair for item %u: %s", item, why.c_str());
+            TC_LOG_INFO("playerbot.v2", "[guild_order] pick {}: none ({})", item, why);
+            return true;
+        }
+        handler->PSendSysMessage("bot %s, requester %s", bot.c_str(), requester.c_str());
+        TC_LOG_INFO("playerbot.v2", "[guild_order] pick {}: bot {} requester {}", item, bot, requester);
+        return true;
+    }
+
     // `.playerbot bridgeask <from> <bot> <text>`: a chat_in to the bot bridge's program as if `from` had said it in party, so the
     // program's answer and action can be tested without a client. Needs the bridge on and its program answering.
     static bool HandleBridgeAsk(ChatHandler* handler, std::string from, std::string bot, Tail text)
@@ -977,8 +1108,13 @@ public:
         // Legal on this realm, not merely present in the retail-derived PlayerInfo: a Gnome/Undead owner has
         // PlayerInfo for a hunter but no Forever hunter, and BotComposition::Roll refuses it.
         using Playerbot::V2::BotComposition;
+        // The Skyborne too (High Order for the Alliance, Windshaper for the Horde), so companions come in every race the character
+        // screen offers; off a Classic realm they have no PlayerInfo and IsLegalRaceClass drops them (scoon, 2026-11-30).
+        static uint8 const kCompanionRaces[] = { uint8(RACE_HUMAN), uint8(RACE_ORC), uint8(RACE_DWARF), uint8(RACE_NIGHTELF),
+            uint8(RACE_UNDEAD_PLAYER), uint8(RACE_TAUREN), uint8(RACE_GNOME), uint8(RACE_TROLL),
+            uint8(Playerbot::V2::Fleet::Skyborne::kRaceAlliance), uint8(Playerbot::V2::Fleet::Skyborne::kRaceHorde) };
         std::vector<uint8> races;
-        for (uint8 race : { RACE_HUMAN, RACE_ORC, RACE_DWARF, RACE_NIGHTELF, RACE_UNDEAD_PLAYER, RACE_TAUREN, RACE_GNOME, RACE_TROLL })
+        for (uint8 race : kCompanionRaces)
             if (Player::TeamForRace(race) == owner->GetTeam() && BotComposition::IsLegalRaceClass(race, cls))
                 races.push_back(race);
         return races.empty() ? 0 : races[urand(0, uint32(races.size() - 1))];
@@ -1031,7 +1167,7 @@ public:
             if (!Lang::ParsePref(*word, pref))
             {
                 Lang::LocalizedHandler localized(handler);
-                localized.Get()->SendSysMessage("Usage: .bot language auto|en|ru");
+                localized.Get()->SendSysMessage("Usage: .bot language auto|en|ru|de|fr|es|mx|pt|ko|cn|tw");
                 handler->SetSentErrorMessage(true);
                 return false;
             }
@@ -1039,8 +1175,8 @@ public:
         }
         // Taken after the change, so the answer is already in the language just chosen.
         Lang::LocalizedHandler localized(handler); handler = localized.Get();
-        bool const russian = Lang::LangOf(me) == Playerbot::Locale::Lang::Ru;
-        handler->PSendSysMessage("Bot replies: %s (%s). .bot language auto|en|ru changes it.", russian ? "Russian" : "English",
+        // The language by its own name ("Deutsch", "Français"): the same in every reader's language, so it needs no catalog entry.
+        handler->PSendSysMessage("Bot replies: %s (%s). .bot language auto|en|ru|de|fr|es|mx|pt|ko|cn|tw changes it.", Playerbot::Locale::LangNativeName(Lang::LangOf(me)),
             Lang::GetPref(sess->GetAccountId()) == Lang::Pref::Auto ? "your client's language" : "your choice");
         return true;
     }
@@ -1178,6 +1314,228 @@ public:
         if (!outMsg.empty())   // a hired companion that was called instead has said so itself
             handler->SendSysMessage(outMsg.c_str());
         return ok ? true : Refuse(handler);
+    }
+
+    // ---- ForeverBot Creator (Creator/README.md; by Tempritscher / OxideGer) ------------------------------------------------------
+    // The commands only turn words into ids and print the answer: every rule lives in Creator::BotCreatorService, which the
+    // ForeverBots add-on's CREATOR_* messages use as well.
+
+    static char const* CreatorRaceWord(uint8 race)
+    {
+        switch (race)
+        {
+            case RACE_HUMAN: return "human"; case RACE_ORC: return "orc"; case RACE_DWARF: return "dwarf";
+            case RACE_NIGHTELF: return "nightelf"; case RACE_UNDEAD_PLAYER: return "undead"; case RACE_TAUREN: return "tauren";
+            case RACE_GNOME: return "gnome"; case RACE_TROLL: return "troll";
+            default: return Playerbot::V2::Fleet::Skyborne::IsSkyborneRace(race) ? "skyborne" : "?";
+        }
+    }
+
+    // A race word for `.bot create`: the `.bot add` words, and "skyborne" for the Skyborne race of the caller's faction.
+    static uint8 CreatorRace(Player const* me, std::string const& word)
+    {
+        if (ToLowerAscii(word) == "skyborne")
+            return me->GetTeam() == ALLIANCE ? uint8(Playerbot::V2::Fleet::Skyborne::kRaceAlliance) : uint8(Playerbot::V2::Fleet::Skyborne::kRaceHorde);
+        return ParseRace(word);
+    }
+
+    // The answer of a Creator operation, with the error code a player can quote in a bug report.
+    static bool CreatorReply(ChatHandler* handler, Playerbot::V2::Creator::Result const& r)
+    {
+        if (r.ok())
+        {
+            handler->SendSysMessage(r.message);
+            return true;
+        }
+        handler->PSendSysMessage("%s (%s)", r.message.c_str(), Playerbot::V2::Creator::ErrorCode(r.error));
+        return Refuse(handler);
+    }
+
+    static void CreatorCreateUsage(ChatHandler* handler, Player const* me)
+    {
+        handler->SendSysMessage("Usage: .bot create <name> <race> <class> <tank|healer|dps> <male|female> [--surname <surname>] [--spec <spec>] [--look <n,n,...>]");
+        handler->SendSysMessage("e.g. .bot create Ragnar human warrior tank male --surname Stoneborn --spec protection. A surname with spaces goes in quotes.");
+        if (!me)
+            return;
+        auto& creator = Playerbot::V2::Creator::Service();
+        std::string races;
+        for (uint8 race : creator.CreatableRaces(me))
+        {
+            std::string classes;
+            for (uint8 cls : creator.CreatableClasses(race))
+                classes += std::string(classes.empty() ? "" : " ") + ClassName(cls);
+            races += Trinity::StringFormat("{}{} ({})", races.empty() ? "" : "; ", CreatorRaceWord(race), classes);
+        }
+        handler->PSendSysMessage("Your faction: %s.", races.c_str());
+        handler->SendSysMessage("`.bot appearance <name>` lists a companion's look options; --look takes one number per option in that order (0 = random).");
+    }
+
+    // .bot create <name> <race> <class> <role> <gender> [--surname <surname>] [--spec <spec>] [--look <n,n,...>]
+    static bool HandleBotCreate(ChatHandler* handler, Tail args)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();   // replies in the player's language
+        WorldSession* sess = handler->GetSession();
+        Player* me = sess ? sess->GetPlayer() : nullptr;
+        if (!me)
+            return false;
+        namespace C = Playerbot::V2::Creator;
+        C::CreateArgs const a = C::ParseCreateArgs(std::string_view(args));
+        if (!a.error.empty())
+        {
+            if (!std::string_view(args).empty())
+                handler->PSendSysMessage("%s.", a.error.c_str());
+            CreatorCreateUsage(handler, me);
+            return Refuse(handler);
+        }
+        C::CreateRequest req;
+        req.name = a.name;
+        if (a.hasSurname)
+            req.surname = a.surname;
+        req.race = CreatorRace(me, a.race);
+        req.cls = ParseClass(a.cls);
+        bool roleOk = false;
+        Playerbot::Role const role = ParseRoleWord(a.role, roleOk);
+        req.role = roleOk ? uint8(role) : 0xFF;
+        req.gender = (a.gender == "male" || a.gender == "m") ? uint8(GENDER_MALE) : (a.gender == "female" || a.gender == "f") ? uint8(GENDER_FEMALE) : 0xFF;
+        if (a.hasSpec)
+            req.spec = a.spec;
+        req.look = a.look;
+        req.via = "command";
+        return CreatorReply(handler, C::Service().Create(sess, req));
+    }
+
+    // .bot namecheck <name>: whether a name is free right now (advisory: `.bot create` checks it again).
+    static bool HandleBotNameCheck(ChatHandler* handler, std::string const& name)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().NameCheck(sess, name, "command"));
+    }
+
+    // .bot rename <companion> <new name>: an offline companion of yours gets a new first name (same character, same everything else).
+    static bool HandleBotRename(ChatHandler* handler, std::string const& bot, std::string const& newName)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().Rename(sess, bot, newName, "command"));
+    }
+
+    // .bot surname <companion> <surname | clear>: sets or clears an offline companion's surname. Spaces are allowed ("of the Vale").
+    static bool HandleBotSurname(ChatHandler* handler, std::string const& bot, Tail rest)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        std::string text(rest);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
+        while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.erase(text.begin());
+        if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+            text = text.substr(1, text.size() - 2);
+        if (text.empty())
+        {
+            handler->SendSysMessage("Usage: .bot surname <companion> <surname> | .bot surname <companion> clear");
+            return Refuse(handler);
+        }
+        std::optional<std::string> surname;
+        if (ToLowerAscii(text) != "clear")
+            surname = text;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().SetSurname(sess, bot, surname, "command"));
+    }
+
+    // .bot appearance <companion>                lists its look options and the current choices
+    // .bot appearance <companion> set <n,n,...>  changes them (offline only); one number per option in that order, 0 = keep
+    static bool HandleBotAppearance(ChatHandler* handler, std::string const& bot, Optional<std::string> word, Optional<std::string> values)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        namespace C = Playerbot::V2::Creator;
+        if (!word)
+        {
+            std::vector<std::string> lines;
+            C::Result const r = C::Service().DescribeAppearance(sess, bot, lines);
+            if (!r.ok())
+                return CreatorReply(handler, r);
+            for (std::string const& l : lines)
+                handler->SendSysMessage(l);
+            handler->PSendSysMessage("`.bot appearance %s set <n,n,...>` changes it (0 keeps a choice), `.bot randomize %s` rolls a new look.",
+                                     bot.c_str(), bot.c_str());
+            return true;
+        }
+        std::vector<uint32> numbers;
+        if (ToLowerAscii(*word) != "set" || !values || !C::ParseLook(*values, numbers))
+        {
+            handler->SendSysMessage("Usage: .bot appearance <companion> [set <n,n,...>]");
+            return Refuse(handler);
+        }
+        if (std::ranges::all_of(numbers, [](uint32 v) { return v == 0; }))
+        {
+            handler->SendSysMessage("Nothing to change: every number is 0 (keep).");
+            return Refuse(handler);
+        }
+        return CreatorReply(handler, C::Service().Customize(sess, bot, numbers, "command"));
+    }
+
+    // .bot randomize <companion>: a new random look for an offline companion, drawn by the same rules as a new bot's.
+    static bool HandleBotRandomize(ChatHandler* handler, std::string const& bot)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().Randomize(sess, bot, "command"));
+    }
+
+    static bool HandleCreatorHelp(ChatHandler* handler)
+    {
+        handler->SendSysMessage("ForeverBot Creator - Tempritscher (OxideGer). Players: .bot create, .bot namecheck, .bot rename, .bot surname, .bot appearance, .bot randomize.");
+        handler->SendSysMessage("GM: .playerbot creator inspect <bot> | audit [bot name|account id] | stats | reload (Playerbot.Creator.* from the config) | transfer <bot> <new owner character>");
+        for (std::string const& l : Playerbot::V2::Creator::Service().Stats())
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    static bool HandleCreatorInspect(ChatHandler* handler, std::string const& bot)
+    {
+        for (std::string const& l : Playerbot::V2::Creator::Service().Inspect(bot))
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    static bool HandleCreatorAudit(ChatHandler* handler, Optional<std::string> filter)
+    {
+        for (std::string const& l : Playerbot::V2::Creator::Service().AuditTail(filter.value_or(std::string())))
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    static bool HandleCreatorStats(ChatHandler* handler)
+    {
+        for (std::string const& l : Playerbot::V2::Creator::Service().Stats())
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    // Reads Playerbot.Creator.* again. The config file itself is re-read by the core's `.reload config` first.
+    static bool HandleCreatorReload(ChatHandler* handler)
+    {
+        Playerbot::V2::Creator::Service().ReloadConfig();
+        handler->SendSysMessage("Playerbot.Creator.* reloaded (run `.reload config` first if the file changed).");
+        for (std::string const& l : Playerbot::V2::Creator::Service().Stats())
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    // .playerbot creator transfer <bot> <character>: the offline permanent companion becomes that player character's (audited).
+    static bool HandleCreatorTransfer(ChatHandler* handler, std::string const& bot, std::string const& newOwner)
+    {
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().Transfer(handler->GetSession(), bot, newOwner));
     }
 
     // A companion of `me`'s account that is not out (not in the group, not called a moment ago) for `role`, the same class first:
@@ -1457,6 +1815,16 @@ public:
                 handler->SendSysMessage(why.c_str());
                 continue;
             }
+            // Companions are found by account, so another character of the owning account can call one that `.bot add` bound to the
+            // character that made it. The caller becomes its owner, as if it had made it: otherwise the bot joins a group its bound
+            // character is not in, is let go as an uninvite at once, and whispered orders from the caller are refused (12-11).
+            if (Playerbot::OwnerBinding const ob = Playerbot::Services::Owners().GetOwner(id);
+                ob.account_id == sess->GetAccountId() && ob.player_guid != 0 && ob.player_guid != me->GetGUID().GetCounter())
+            {
+                Playerbot::Services::Owners().SetOwner(id, ob.account_id, me->GetGUID().GetCounter());
+                TC_LOG_INFO("playerbot.v2", "[companion_owner] {} (bot {}) now answers to {} (was character {} of account {})",
+                            CompanionName(id), id, me->GetName(), ob.player_guid, ob.account_id);
+            }
             Playerbot::Services::Population().QueueCompanionSetup(id, me->GetGUID().GetCounter(), uint8(Playerbot::Role::Unknown));
             if (!ObjectAccessor::FindConnectedPlayer(guid) && !Playerbot::Services::SessionMgr().LoginBot(guid).ok)
                 continue;
@@ -1660,7 +2028,7 @@ public:
             }
             uint32 changed = 0;
             using Reroll = Playerbot::V2::Fleet::BotPopulationManager::RerollResult;
-            switch (Playerbot::Services::Population().RerollCompanionGear(bot, changed))
+            switch (Playerbot::Services::Population().RerollCompanionGear(bot, changed, /*live*/ true))
             {
                 case Reroll::Done:
                     Playerbot::Services::Owners().MarkGearVaried(id);
@@ -4755,7 +5123,18 @@ public:
         return true;
     }
 
-    // .playerbot spellcheck [@Player] [class id]
+    // `tag=<word>` on spellcheck, auracheck, proccheck and casttest writes <File>-<word>.tsv instead of <File>.tsv, so one sweep over several characters
+    // (one per class and specialization) keeps every file. Letters, digits, '-' and '_' only; anything else is dropped from the word.
+    static std::string DiagLogPath(std::string_view file, std::string_view tag)
+    {
+        std::string word;
+        for (char c : tag)
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_')
+                word += c;
+        return sLog->GetLogsDir() + std::string(file) + (word.empty() ? "" : "-" + word) + ".tsv";
+    }
+
+    // .playerbot spellcheck [@Player] [class id] [tag=<word>]
     // Read-only, no cast. For every spell a class trainer teaches that is also a vanilla spell (Diagnostics/SpellCheckExpected.inc, generated from the VMaNGOS 1.12
     // spell table by tools/classic_spell_values/gen_spellcheck_expected.py) the vanilla value formula is evaluated at the caster's level and compared with what the
     // core computes for the same effect (SpellEffectInfo::CalcValue, which includes the classic_spell_value rows). One line per effect in SpellCheck.tsv of the logs
@@ -4766,11 +5145,17 @@ public:
         namespace Sc = Playerbot::Diagnostics::SpellCheck;
         Player* caster = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         uint32 onlyClass = 0;
+        std::string_view tag;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
             if (!token.empty() && token[0] == '@')
             {
                 caster = ObjectAccessor::FindPlayerByName(token.substr(1));
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
                 continue;
             }
             if (Optional<uint32> id = Trinity::StringTo<uint32>(token))
@@ -4781,7 +5166,7 @@ public:
             handler->PSendSysMessage("spellcheck: no player to use as the caster (give @Name from the console)");
             return false;
         }
-        std::string const path = sLog->GetLogsDir() + "SpellCheck.tsv";
+        std::string const path = DiagLogPath("SpellCheck", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         { handler->PSendSysMessage("spellcheck: cannot write %s", path.c_str()); return false; }
@@ -4956,7 +5341,7 @@ public:
         return true;
     }
 
-    // .playerbot auracheck [@Player] [class id]
+    // .playerbot auracheck [@Player] [class id] [tag=<word>]
     // For every aura effect of the vanilla spells a class trainer teaches whose amount is a plain number (stat, attack power, armor, crit and hit, speed, healing and
     // damage done, absorb, periodic damage and heal), the caster gets the real aura on itself (Unit::AddAura: the aura effect's own CalculateAmount, with the
     // caster's level), the amount of the effect is read and compared with the lowest and highest roll of the VMaNGOS value (SpellCheckExpected.h), and the aura is removed
@@ -4968,11 +5353,17 @@ public:
         namespace Sc = Playerbot::Diagnostics::SpellCheck;
         Player* caster = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         uint32 onlyClass = 0;
+        std::string_view tag;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
             if (!token.empty() && token[0] == '@')
             {
                 caster = ObjectAccessor::FindPlayerByName(token.substr(1));
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
                 continue;
             }
             if (Optional<uint32> id = Trinity::StringTo<uint32>(token))
@@ -4983,7 +5374,7 @@ public:
             handler->PSendSysMessage("auracheck: no player in the world to use as the caster (give @Name from the console)");
             return false;
         }
-        std::string const path = sLog->GetLogsDir() + "AuraCheck.tsv";
+        std::string const path = DiagLogPath("AuraCheck", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         { handler->PSendSysMessage("auracheck: cannot write %s", path.c_str()); return false; }
@@ -5170,7 +5561,7 @@ public:
         return true;
     }
 
-    // .playerbot proccheck [@Player] [spell id...]
+    // .playerbot proccheck [@Player] [spell id...] [tag=<word>]
     // Does a proc talent fire? For each proc spell (the ids given, or every spell of the character with a spell_proc row) the aura is put on the
     // character and the proc row is tried against events built from the character's own spells: the static answer is
     // SpellMgr::CanSpellTriggerProcOnEvent (does the row's family mask and school match any spell the class casts), the dynamic one is 200 events
@@ -5179,11 +5570,17 @@ public:
     {
         Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         std::vector<uint32> ids;
+        std::string_view tag;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
             if (!token.empty() && token[0] == '@')
             {
                 p = ObjectAccessor::FindPlayerByName(token.substr(1));
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
                 continue;
             }
             if (Optional<uint32> id = Trinity::StringTo<uint32>(token))
@@ -5208,7 +5605,7 @@ public:
             handler->PSendSysMessage("proccheck: no dummy: %s", error.c_str());
             return false;
         }
-        std::string const path = sLog->GetLogsDir() + "ProcCheck.tsv";
+        std::string const path = DiagLogPath("ProcCheck", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         {
@@ -5319,24 +5716,38 @@ public:
                     else
                     {
                         Powers const power = p->GetPowerType();
-                        for (int i = 0; i < kEvents; ++i)
+                        auto const runEvents = [&](ProcFlagsHit eventHit)
                         {
-                            p->RemoveAurasDueToSpell(id);
-                            p->AddAura(id, p);
-                            p->RemoveAurasDueToSpell(trig);
-                            d->RemoveAurasDueToSpell(trig);
-                            d->SetFullHealth();
-                            uint32 const hp = d->GetHealth();
-                            p->SetPower(power, 0);
-                            p->SetPower(POWER_COMBO_POINTS, 0);
-                            SpellSchoolMask const school = usable ? usable->GetSchoolMask() : (entry->SchoolMask ? SpellSchoolMask(entry->SchoolMask) : SPELL_SCHOOL_MASK_NORMAL);
-                            DamageInfo dmg(attacker, victim, 100, usable, school, SPELL_DIRECT_DAMAGE, BASE_ATTACK);
-                            Unit::ProcSkillsAndAuras(attacker, victim, taken ? ProcFlagsInit(PROC_FLAG_NONE) : entry->ProcFlags, taken ? entry->ProcFlags : ProcFlagsInit(PROC_FLAG_NONE),
-                                                     spellType, phase, hit, nullptr, &dmg, nullptr);
-                            ++events;
-                            if (p->HasAura(trig) || d->HasAura(trig) || d->GetHealth() < hp || p->GetPower(power) > 0 || p->GetPower(POWER_COMBO_POINTS) > 0)
-                                ++fired;
-                        }
+                            uint32 count = 0;
+                            for (int i = 0; i < kEvents; ++i)
+                            {
+                                p->RemoveAurasDueToSpell(id);
+                                p->AddAura(id, p);
+                                p->RemoveAurasDueToSpell(trig);
+                                d->RemoveAurasDueToSpell(trig);
+                                d->SetFullHealth();
+                                uint32 const hp = d->GetHealth();
+                                p->SetPower(power, 0);
+                                p->SetPower(POWER_COMBO_POINTS, 0);
+                                SpellSchoolMask const school = usable ? usable->GetSchoolMask() : (entry->SchoolMask ? SpellSchoolMask(entry->SchoolMask) : SPELL_SCHOOL_MASK_NORMAL);
+                                DamageInfo dmg(attacker, victim, 100, usable, school, SPELL_DIRECT_DAMAGE, BASE_ATTACK);
+                                Unit::ProcSkillsAndAuras(attacker, victim, taken ? ProcFlagsInit(PROC_FLAG_NONE) : entry->ProcFlags, taken ? entry->ProcFlags : ProcFlagsInit(PROC_FLAG_NONE),
+                                                         spellType, phase, eventHit, nullptr, &dmg, nullptr);
+                                if (p->HasAura(trig) || d->HasAura(trig) || d->GetHealth() < hp || p->GetPower(power) > 0 || p->GetPower(POWER_COMBO_POINTS) > 0)
+                                    ++count;
+                            }
+                            return count;
+                        };
+                        fired = runEvents(hit);
+                        events = kEvents;
+                        // a talent that answers crits only (Blood Frenzy, Illumination) sees nothing in plain hits: the same events again as crits
+                        bool critOnly = false;
+                        if (!fired && !(hit & PROC_HIT_CRITICAL))
+                            if (uint32 const critFired = runEvents(ProcFlagsHit(PROC_HIT_CRITICAL)))
+                            {
+                                fired = critFired;
+                                critOnly = true;
+                            }
                         if (entry->ProcsPerMinute > 0.f)
                         {
                             verdict = fired ? "PASS" : "NO_FIRE";
@@ -5357,6 +5768,8 @@ public:
                             if (entry->Cooldown.count())
                                 note = "internal cooldown reset per event";
                         }
+                        if (critOnly)
+                            note += (note.empty() ? "" : "; ") + std::string("fired only when the events were crits");
                         // Injected events carry no Spell object, so a proc that reads the cast (a finisher's combo cost) can never fire from them:
                         // cast the spell that the row accepted for real, ten times, five combo points and full power each time.
                         if (verdict == "NO_FIRE" && usable)
@@ -5388,6 +5801,70 @@ public:
                             }
                             note += Trinity::StringFormat("{}real casts of {}: {} accepted, {} showed the effect, last result {}", note.empty() ? "" : "; ", usable->Id, casts, signals, lastResult);
                             if (signals)
+                                verdict = "PASS";
+                        }
+                        // A row with no family mask (Relentless Strikes, Ruthlessness, Initiative) got only a white-swing event above, and a script that
+                        // reads the cast never sees one there. When that showed nothing, the class's own attacks are cast for real, finishers first, up to
+                        // eight, with five combo points and half power: a trigger aura, combo points left after a finisher, or power back is the proc.
+                        if (verdict == "NO_FIRE" && !usable)
+                        {
+                            ChrClassesEntry const* classEntry = sChrClassesStore.LookupEntry(p->GetClass());
+                            uint32 const family = classEntry ? classEntry->SpellClassSet : 0;
+                            auto const isFinisher = [&](SpellInfo const* si)
+                            {
+                                for (SpellPowerCost const& cost : si->CalcPowerCost(p, si->GetSchoolMask()))
+                                    if (cost.Power == POWER_COMBO_POINTS && cost.Amount > 0)
+                                        return true;
+                                return false;
+                            };
+                            std::vector<SpellInfo const*> attacks;
+                            std::set<uint32> firstRanks;
+                            for (auto const& [sid, ps] : p->GetSpellMap())
+                            {
+                                if (ps.state == PLAYERSPELL_REMOVED || ps.disabled)
+                                    continue;
+                                SpellInfo const* si = sSpellMgr->GetSpellInfo(sid, DIFFICULTY_NONE);
+                                if (!si || si->IsPassive() || si->IsPositive() || si->SpellFamilyName != family)
+                                    continue;
+                                if (!si->HasEffect(SPELL_EFFECT_SCHOOL_DAMAGE) && !si->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE) && !si->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL)
+                                    && !si->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG) && !si->HasEffect(SPELL_EFFECT_WEAPON_PERCENT_DAMAGE))
+                                    continue;
+                                if (firstRanks.insert(si->GetFirstRankSpell()->Id).second)
+                                    attacks.push_back(si);
+                            }
+                            std::stable_sort(attacks.begin(), attacks.end(), [&](SpellInfo const* a, SpellInfo const* b) { return isFinisher(a) && !isFinisher(b); });
+                            if (attacks.size() > 8)
+                                attacks.resize(8);
+                            uint32 casts = 0;
+                            std::string shown;
+                            for (SpellInfo const* attack : attacks)
+                            {
+                                p->GetSpellHistory()->ResetAllCooldowns();
+                                p->GetSpellHistory()->CancelGlobalCooldown(attack);
+                                p->RemoveAurasDueToSpell(id);
+                                p->AddAura(id, p);
+                                p->RemoveAurasDueToSpell(trig);
+                                d->RemoveAurasDueToSpell(trig);
+                                p->SetPower(power, p->GetMaxPower(power) / 2);
+                                p->SetPower(POWER_COMBO_POINTS, 5);
+                                p->SetFacingToObject(d);
+                                int32 cost = 0;
+                                for (SpellPowerCost const& c : attack->CalcPowerCost(p, attack->GetSchoolMask()))
+                                    if (c.Power == power)
+                                        cost += c.Amount;
+                                int32 const powerBefore = p->GetPower(power);
+                                bool const finisher = isFinisher(attack);
+                                SpellCastResult const r = p->CastSpell(d, attack->Id, CastSpellExtraArgs(TRIGGERED_NONE));
+                                if (r != SPELL_CAST_OK)
+                                    continue;
+                                ++casts;
+                                bool const gotPower = p->GetPower(power) > powerBefore - cost;
+                                if (p->HasAura(trig) || d->HasAura(trig) || (finisher && p->GetPower(POWER_COMBO_POINTS) > 0) || gotPower)
+                                    shown += Trinity::StringFormat("{}{}", shown.empty() ? "" : ",", attack->Id);
+                            }
+                            note += Trinity::StringFormat("{}real casts of the class's attacks: {} of {} went off, the proc showed after {}", note.empty() ? "" : "; ",
+                                casts, uint32(attacks.size()), shown.empty() ? std::string("none") : shown);
+                            if (!shown.empty())
                                 verdict = "PASS";
                         }
                         if (Player const* rogue = p; rogue->GetClass() == CLASS_ROGUE)
@@ -6178,17 +6655,26 @@ public:
         return true;
     }
 
-    // .playerbot langprobe <english line>
-    // The line as a Russian reader gets it from a bot (Util/BotLocaleText), or "unchanged" when no catalog entry matches: checks the
-    // catalog of the running build without a Russian client.
+    // .playerbot langprobe [<locale>] <english line>
+    // The line as a reader of that language gets it from a bot (Util/BotLocaleText; default ruRU), or "unchanged" when no catalog
+    // entry matches: checks the catalogs of the running build without a client of that language. The locale is taken only in its
+    // full form ("deDE", "zhTW"), so an English line that starts with "de" or "es" is not mistaken for one.
     static bool HandleLangProbe(ChatHandler* handler, Tail text)
     {
-        std::string const english(text);
-        std::string const russian = Playerbot::Locale::Translate(Playerbot::Locale::Lang::Ru, english);
-        if (russian == english)
-            handler->PSendSysMessage("langprobe: unchanged (%u Russian entries): %s", uint32(Playerbot::Locale::Russian().Size()), english.c_str());
+        namespace Loc = Playerbot::Locale;
+        std::string english(text);
+        Loc::Lang lang = Loc::Lang::Ru;
+        if (size_t const sp = english.find(' '); sp == 4)
+            if (Loc::Lang parsed; Loc::ParseLang(std::string_view(english).substr(0, 4), parsed) && parsed != Loc::Lang::En)
+            {
+                lang = parsed;
+                english.erase(0, 5);
+            }
+        std::string const out = Loc::Translate(lang, english);
+        if (out == english)
+            handler->PSendSysMessage("langprobe: unchanged (%u %s entries): %s", uint32(Loc::CatalogOf(lang).Size()), Loc::LangCode(lang), english.c_str());
         else
-            handler->PSendSysMessage("langprobe: ru: %s", russian.c_str());
+            handler->PSendSysMessage("langprobe: %s: %s", Loc::LangCode(lang), out.c_str());
         return true;
     }
 
@@ -8055,16 +8541,45 @@ public:
     // modifiers (aura 107/108) is not cast: the modifier is read through Player::ApplySpellMod against every spell the player knows that it names.
     // `>Name` names a friendly target (another online player) for positive spells that need one, such as a blessing; the dummy is used otherwise.
     // `dist=<yards>` stands the dummy that far off instead of in melee reach, for spells with a minimum range (Feral Charge (Cat) 414924: 8-25 y).
+    // `known` tests every spell of the character's own class it knows (its class spell family), the highest rank of each name, talents included: a whole
+    // class in one run. A spell that would take the caster away or out of its own body (teleport, portal, Blink, mount, mind control, Eye of Kilrogg) is listed
+    // as skipped, and a spell that needs a stance or form is cast in the first known form that allows it. `tag=<word>` names the files (see DiagLogPath).
+    // `delay=<seconds>` keeps the dummy that long and books every hit it takes by spell (bolts in flight, damage over time ticks, triggered
+    // spells, white swings) into CastTestDelayed.tsv.
     static bool HandleCastTest(ChatHandler* handler, Tail args)
     {
         Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         Player* friendTarget = nullptr;
         bool friendNamed = false;
+        bool knownSpells = false;
+        std::string_view tag;
+        uint32 delaySeconds = 0;
         Optional<uint32> specArg;
         float dummyDistance = 2.5f;
         std::vector<uint32> ids;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
+            if (token == "known")
+            {
+                knownSpells = true;
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
+                continue;
+            }
+            if (token.substr(0, 6) == "delay=")
+            {
+                Optional<uint32> seconds = Trinity::StringTo<uint32>(token.substr(6));
+                if (!seconds || *seconds < 1 || *seconds > 30)
+                {
+                    handler->PSendSysMessage("casttest: delay= needs seconds from 1 to 30, e.g. delay=8");
+                    return false;
+                }
+                delaySeconds = *seconds;
+                continue;
+            }
             if (token.substr(0, 5) == "dist=")
             {
                 Optional<float> dist = Trinity::StringTo<float>(token.substr(5));
@@ -8105,9 +8620,9 @@ public:
             handler->PSendSysMessage("casttest: the friendly target after '>' is not an online living player");
             return false;
         }
-        if (!p || !p->IsInWorld() || !p->IsAlive() || (ids.empty() && !specArg))
+        if (!p || !p->IsInWorld() || !p->IsAlive() || (ids.empty() && !specArg && !knownSpells))
         {
-            handler->PSendSysMessage("casttest: needs @Name of a living player in the world and at least one spell id (or spec=<id>)");
+            handler->PSendSysMessage("casttest: needs @Name of a living player in the world and at least one spell id (or spec=<id> or known)");
             return false;
         }
         // spec=<id> pins the bot's specialization (rotation, role and talent build) the way a role change does, so a Holy or Retribution paladin
@@ -8122,9 +8637,49 @@ public:
             ::Playerbot::Result const talents = p->IsInCombat() ? ::Playerbot::Result::Locked : ::Playerbot::API(p).apply_classic_talents();
             handler->PSendSysMessage("casttest: %s now plays specialization %u, talent build result %d%s", p->GetName().c_str(), ::Playerbot::Classic::EffectiveSpecId(p),
                 int(talents), talents == ::Playerbot::Result::Ok ? "" : " (not Ok: run spec= again in a few seconds)");
-            if (ids.empty())
+            if (ids.empty() && !knownSpells)
                 return true;
         }
+        LocaleConstant const locale = sWorld->GetDefaultDbcLocale();
+        // known: the class's own spells the character has, one per name (the highest spell level wins), so a rank 1 and a rank 10 are not both cast
+        std::vector<std::pair<uint32, SpellInfo const*>> forms;   // known stances and forms: their form id and the spell that enters it
+        if (knownSpells)
+        {
+            ChrClassesEntry const* classEntry = sChrClassesStore.LookupEntry(p->GetClass());
+            uint32 const family = classEntry ? classEntry->SpellClassSet : 0;
+            std::map<std::string, SpellInfo const*> top;
+            for (auto const& [spellId, ps] : p->GetSpellMap())
+            {
+                if (ps.state == PLAYERSPELL_REMOVED || ps.disabled)
+                    continue;
+                SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+                if (!si || !si->SpellName || si->SpellFamilyName != family)
+                    continue;
+                for (SpellEffectInfo const& e : si->GetEffects())
+                    if (e.IsAura(SPELL_AURA_MOD_SHAPESHIFT) && e.MiscValue && !si->IsPassive())
+                        forms.emplace_back(uint32(e.MiscValue), si);
+                SpellInfo const*& best = top[(*si->SpellName)[locale]];
+                if (!best || si->SpellLevel > best->SpellLevel || (si->SpellLevel == best->SpellLevel && si->Id > best->Id))
+                    best = si;
+            }
+            for (auto const& [spellName, si] : top)
+                ids.push_back(si->Id);
+            std::sort(ids.begin(), ids.end());
+        }
+        // a spell that would take the caster away from the dummy or out of its own body for the rest of the run
+        auto const movesCaster = [](SpellInfo const* si)
+        {
+            if (si->HasEffect(SPELL_EFFECT_TELEPORT_UNITS) || si->HasEffect(SPELL_EFFECT_TRANS_DOOR) || si->HasAura(SPELL_AURA_MOUNTED)
+                || si->HasEffect(SPELL_EFFECT_LEAP) || si->HasEffect(SPELL_EFFECT_LEAP_BACK)
+                || si->HasAura(SPELL_AURA_MOD_POSSESS) || si->HasAura(SPELL_AURA_MOD_POSSESS_PET) || si->HasAura(SPELL_AURA_BIND_SIGHT))
+                return true;
+            for (SpellEffectInfo const& e : si->GetEffects())
+                if (e.IsEffect(SPELL_EFFECT_SUMMON))
+                    if (SummonPropertiesEntry const* props = sSummonPropertiesStore.LookupEntry(e.MiscValueB))
+                        if (props->Control == SUMMON_CATEGORY_PUPPET || props->Control == SUMMON_CATEGORY_POSSESSED_VEHICLE)
+                            return true;
+            return false;
+        };
         // spells that name a party or raid member (a blessing, a heal) need the target in the caster's group: put the named player in it, no invitation
         if (friendTarget && friendTarget != p && !(p->GetGroup() && p->GetGroup() == friendTarget->GetGroup()))
         {
@@ -8187,10 +8742,16 @@ public:
             handler->PSendSysMessage("casttest: no dummy: %s", error.c_str());
             return false;
         }
+        std::shared_ptr<CastTestDamageBook> book;
+        if (delaySeconds)
+        {
+            book = std::make_shared<CastTestDamageBook>();
+            d->AIM_Initialize(new CastTestRecorderAI(d, book));
+        }
         // where the dummy stands before the first cast (a leap or a charge moves the caster)
         std::string const dummyPlace = Trinity::StringFormat("dummy at {:.1f} yd, height {:+.1f} yd, line of sight {}", p->GetDistance(d),
             d->GetPositionZ() - p->GetPositionZ(), p->IsWithinLOSInMap(d) ? "yes" : "NO");
-        std::string const path = sLog->GetLogsDir() + "CastTest.tsv";
+        std::string const path = DiagLogPath("CastTest", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         {
@@ -8199,9 +8760,8 @@ public:
             return false;
         }
         out << "spell\tname\tresult\tdummy_health_delta\tcaster_health_delta\tcombo_before\tcombo_after\tnew_auras_on_caster\tnew_auras_on_dummy\tmodifiers\ttargets\n";
-        std::ofstream family(sLog->GetLogsDir() + "CastTestFamily.tsv", std::ios::trunc);
+        std::ofstream family(DiagLogPath("CastTestFamily", tag), std::ios::trunc);
         family << "passive\tfamily\tspell\tname\tclass_mask0\tclass_mask1\tclass_mask2\tclass_mask3\tknown\n";
-        LocaleConstant const locale = sWorld->GetDefaultDbcLocale();
         // a mounted caster fails every non-mount spell with SPELL_FAILED_NOT_MOUNTED (88): test from the ground
         if (p->IsMounted())
         {
@@ -8293,8 +8853,34 @@ public:
                     if (learnedForTest)
                         p->RemoveSpell(id, false, false);
                 }
+                else if (knownSpells && movesCaster(info))
+                    result = "SKIPPED (teleport, portal, leap, mount or control)";
                 else
                 {
+                    if (knownSpells)
+                    {
+                        // what an earlier spell left on the caster must not block this one: out of combat (Stealth, Prowl, Charge and
+                        // the openers need it) and out of Ice Block, Divine Shield or a stun of its own (every later cast failed 172)
+                        p->CombatStop(true);
+                        p->RemoveAurasWithMechanic((1 << MECHANIC_IMMUNE_SHIELD) | (1 << MECHANIC_INVULNERABILITY) | (1 << MECHANIC_STUN)
+                            | (1 << MECHANIC_FREEZE) | (1 << MECHANIC_BANISH) | (1 << MECHANIC_SLEEP) | (1 << MECHANIC_SILENCE) | (1 << MECHANIC_SAPPED),
+                            AURA_REMOVE_BY_DEFAULT, 0, true);
+                        // the stance or form the spell needs: the first known one it allows (Battle Stance before Berserker for Overpower and
+                        // Execute alike); a spell that needs none is cast out of any form, which would block it (Wrath in Cat Form)
+                        uint32 const current = uint32(p->GetShapeshiftForm());
+                        if (info->CheckShapeshift(current) != SPELL_CAST_OK || (current && !info->Stances))
+                        {
+                            p->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+                            if (info->CheckShapeshift(0) != SPELL_CAST_OK)
+                                for (auto const& [form, formSpell] : forms)
+                                    if (info->CheckShapeshift(form) == SPELL_CAST_OK)
+                                    {
+                                        p->CastSpell(p, formSpell->Id, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                                        mods += Trinity::StringFormat("in form {} ({} {}); ", form, formSpell->Id, (*formSpell->SpellName)[locale]);
+                                        break;
+                                    }
+                        }
+                    }
                     p->GetSpellHistory()->ResetAllCooldowns();
                     p->GetSpellHistory()->CancelGlobalCooldown(info);
                     if (Powers const pw = p->GetPowerType(); pw != POWER_COMBO_POINTS)
@@ -8377,8 +8963,35 @@ public:
                 targets += Trinity::StringFormat("{}same group: {}", targets.empty() ? "" : "; ", p->GetGroup() && p->GetGroup() == friendTarget->GetGroup() ? "yes" : "NO");
             out << Trinity::StringFormat("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", id, name, result, dummyDelta, casterDelta, comboBefore, comboAfter, casterAuras, dummyAuras, mods, targets);
         }
-        d->DespawnOrUnsummon();
-        handler->PSendSysMessage("casttest: %s, %zu spells, %s; lines in %s", p->GetName().c_str(), ids.size(), dummyPlace.c_str(), path.c_str());
+        if (book)
+        {
+            // delay=: the dummy stays for the seconds asked, then CastTestDelayed-<tag>.tsv gets every spell that hurt it, cast or triggered
+            std::string const delayedPath = DiagLogPath("CastTestDelayed", tag);
+            uint32 const tested = uint32(ids.size());
+            p->m_Events.AddEventAtOffset([book, delayedPath, tested, locale]()
+            {
+                std::ofstream delayed(delayedPath, std::ios::trunc);
+                if (!delayed)
+                    return;
+                delayed << "spell\tname\tdamage\thits\n";
+                for (auto const& [spellId, entry] : book->BySpell)
+                {
+                    SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+                    std::string name = si && si->SpellName ? std::string((*si->SpellName)[locale]) : std::string();
+                    for (char& c : name)
+                        if (c == '\t' || c == '\n' || c == '\r')
+                            c = ' ';
+                    delayed << spellId << '\t' << name << '\t' << entry.first << '\t' << entry.second << '\n';
+                }
+                delayed << "0\twhite swings\t" << book->White << '\t' << book->WhiteHits << '\n';
+                delayed << "0\tspells tested\t" << tested << "\t0\n";
+            }, Seconds(delaySeconds));
+            d->DespawnOrUnsummon(Seconds(delaySeconds + 1));
+        }
+        else
+            d->DespawnOrUnsummon();
+        handler->PSendSysMessage("casttest: %s, %zu spells, %s; lines in %s%s", p->GetName().c_str(), ids.size(), dummyPlace.c_str(), path.c_str(),
+            book ? Trinity::StringFormat(", damage per spell in {} s in CastTestDelayed", delaySeconds).c_str() : "");
         return true;
     }
 
@@ -8447,7 +9060,7 @@ public:
         return logged > 0;
     }
 
-    // .playerbot scenario list | run <name>[@checkpoint] | runall [name part] | runbatch [name part] | summary | status | result | abort
+    // .playerbot scenario list | run <name>[@checkpoint] | runall [name part] | runbatch [name part] | runsweep <parts>[#N] | summary | status | result | abort
     // Bot-only scenario tests (Diagnostics/ScenarioRunner.h): a squad is made, staged, grouped and sent into content with no client
     // logged in, watched by the invariant checks, and judged. Works from the console, so a script can start it and scrape
     // "[scenario] result=" from Playerbot.log.
@@ -8482,6 +9095,23 @@ public:
             handler->SendSysMessage("runbatch started: five dungeons at a time, the next five when all have passed. `.playerbot scenario summary` lists the finished ones.");
             return true;
         }
+        if (v == "runsweep")
+        {
+            // runsweep <parts>[#N]: comma-separated name parts, '!part' leaves names out, N side by side (default 4), whole-dungeon
+            // clears too; a FAIL stops nothing. "_full_tanklead,!st_full,!ubrs_full#4".
+            std::string filter = name ? *name : std::string();
+            std::size_t size = 4;
+            if (std::size_t const hash = filter.rfind('#'); hash != std::string::npos)
+            {
+                size = std::size_t(std::max(1, std::atoi(filter.c_str() + hash + 1)));
+                filter.resize(hash);
+            }
+            std::string error;
+            if (!Scn::StartSweep(filter, size, error))
+            { handler->PSendSysMessage("scenario: %s.", error.c_str()); return false; }
+            handler->PSendSysMessage("runsweep started: %u side by side, never two on one map, a FAIL stops nothing. `.playerbot scenario summary` lists the finished ones.", uint32(size));
+            return true;
+        }
         if (v == "abort")
         {
             handler->SendSysMessage(Scn::Abort() ? "Scenario aborted." : "No scenario is running.");
@@ -8508,7 +9138,7 @@ public:
             handler->PSendSysMessage("Scenario '%s' started. `.playerbot scenario status` shows progress; the verdict is logged as [scenario] result=.", name->c_str());
             return true;
         }
-        handler->SendSysMessage("Usage: .playerbot scenario list | run <name>[@checkpoint] | runall [name part] | runbatch [name part] | summary | status | result | abort | cleanup");
+        handler->SendSysMessage("Usage: .playerbot scenario list | run <name>[@checkpoint] | runall [name part] | runbatch [name part] | runsweep <parts>[#N] | summary | status | result | abort | cleanup");
         return false;
     }
 
@@ -8939,7 +9569,236 @@ public:
         return true;
     }
 
-    static bool HandleSelf(ChatHandler* handler, std::string const& arg)
+    // `.playerbot surnames` counts the bot characters with no last name (made before the surname pool, or while it was empty);
+    // `.playerbot surnames fill` gives each one a surname from the pool for its race and sex (Fleet::BotNamePool::AcquireSurname,
+    // the same pick a new bot gets). The name cache is updated at once; a game client may show the old name until it restarts,
+    // because it caches names (scoon, 2026-11-30).
+    static bool HandleSurnames(ChatHandler* handler, Tail args)
+    {
+        std::string const arg(args);
+        bool const fill = arg == "fill";
+        if (!arg.empty() && !fill)
+        {
+            handler->SendSysMessage("Usage: .playerbot surnames [fill]");
+            return Refuse(handler);
+        }
+        QueryResult r = CharacterDatabase.Query(
+            "SELECT c.guid, c.race, c.gender FROM characters c JOIN playerbot_v2_character p ON p.character_guid_low = c.guid "
+            "WHERE c.surname IS NULL OR c.surname = ''");
+        if (!r)
+        {
+            handler->SendSysMessage("Every bot already has a last name.");
+            return true;
+        }
+        uint64 const missing = r->GetRowCount();
+        if (!fill)
+        {
+            handler->PSendSysMessage("%llu bots have no last name. `.playerbot surnames fill` gives them one.", (unsigned long long)missing);
+            return true;
+        }
+        uint32 given = 0, none = 0;
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        std::vector<std::pair<ObjectGuid, std::string>> done;
+        do
+        {
+            Field* f = r->Fetch();
+            uint64 const guid_low = f[0].GetUInt64();
+            std::string surname = Playerbot::V2::Fleet::BotNamePool::AcquireSurname(f[1].GetUInt8(), f[2].GetUInt8());
+            if (surname.empty() || utf8length(surname) > 48)   // 48: the character screen's limit (CharacterHandler)
+            {
+                ++none;
+                continue;
+            }
+            CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_SURNAME);
+            stmt->setString(0, surname);
+            stmt->setUInt64(1, guid_low);
+            trans->Append(stmt);
+            done.emplace_back(ObjectGuid::Create<HighGuid::Player>(guid_low), std::move(surname));
+            ++given;
+        } while (r->NextRow());
+        CharacterDatabase.CommitTransaction(trans);
+        for (auto const& [guid, surname] : done)
+            sCharacterCache->UpdateCharacterSurname(guid, surname);
+        handler->PSendSysMessage("Gave %u bots a last name (%u had none in the pool for their race). A game client may show the old "
+                                 "names until it restarts.", given, none);
+        return true;
+    }
+
+    // One fixed-form line after the feature status: the ForeverBots self panel reads it (ForeverBots_Self.lua).
+    static std::string SelfQuestingLine(Player const* me)
+    {
+        uint64 const guid = me->GetGUID().GetCounter();
+        std::string const lim = Playerbot::Guide::RoamLimitsText(guid);
+        uint8 const ann = Playerbot::Guide::AnnounceMode(guid);
+        return Trinity::StringFormat("Self-bot questing: attached={} questing={} guide={} announce={} limits={}",
+            Playerbot::SelfControl::Query(me).attached ? "yes" : "no", Playerbot::Guide::RoamEnabled(guid) ? "on" : "off",
+            Playerbot::Guide::IsEnabled(guid) ? "on" : "off", ann == 0 ? "off" : ann == 2 ? "party" : "me", lim.empty() ? "none" : lim);
+    }
+
+    // scoon's self-bot questing words (`.playerbot self go | stop | quest ... | guide ... | announce ...`), handled before the feature
+    // words (SelfControl::Parse). A self bot starts held at every `on` (SelfBotController::Activate): it fights, heals and follows, and
+    // goes nowhere on its own until one of these turns its questing on. Returns false when `arg` is not one of these words.
+    static bool HandleSelfQuesting(ChatHandler* handler, Player* me, std::string const& arg)
+    {
+        namespace SC = Playerbot::SelfControl;
+        std::string mode = arg;
+        for (char& c : mode) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+        while (!mode.empty() && mode.front() == ' ') mode.erase(mode.begin());
+        std::string const first = mode.substr(0, mode.find(' '));
+        if (first != "go" && first != "start" && first != "stop" && first != "hold" && first != "guide" && first != "quest"
+            && first != "announce")
+            return false;
+
+        uint64 const guid = me->GetGUID().GetCounter();
+        bool const is_attached = SC::Query(me).attached;
+        auto const attach_note = [&]()
+        { return is_attached ? std::string() : std::string(" Turn the self-bot on (`.playerbot self on`) to let it play."); };
+        // One switch for questing: the Polestar guide for the character's race and level when one fits, else the bot's own questing
+        // in zones that fit the level. `native` skips the guide.
+        auto const start_questing = [&](bool native) -> std::string
+        {
+            Playerbot::Guide::SetRoam(guid, true);
+            if (!native)
+            {
+                std::string const g = Playerbot::Guide::Enable(me, "");
+                if (Playerbot::Guide::IsEnabled(guid))
+                    return "Self-bot GO: following the Polestar guide. " + g;
+            }
+            else if (Playerbot::Guide::IsEnabled(guid))
+                Playerbot::Guide::Disable(me);
+            return Trinity::StringFormat("Self-bot GO: questing on its own in zones that fit level {} ({}){}.", uint32(me->GetLevel()),
+                Playerbot::V2::World::VanillaLevelPlaces(uint8(me->GetLevel())), native ? "" : "; no Polestar guide fits this character");
+        };
+
+        // `go [native]`: turn the self bot on if it is off (it starts held), then start questing.
+        if (first == "go" || first == "start")
+        {
+            if (!is_attached && SC::Activate(me, SC::KeyPolicy::KeepKeys) == SC::OnResult::NotReady)
+            {
+                handler->SendSysMessage("Self-bot: could not attach.");
+                return true;
+            }
+            handler->SendSysMessage(start_questing(mode.find("native") != std::string::npos).c_str());
+            handler->SendSysMessage("`.playerbot self stop` holds it (fights and follows), `.playerbot self off` gives you the character back.");
+            return true;
+        }
+        if (first == "stop" || first == "hold")
+        {
+            Playerbot::Guide::SetRoam(guid, false);
+            if (Playerbot::Guide::IsEnabled(guid))
+                Playerbot::Guide::Disable(me);
+            handler->SendSysMessage(is_attached
+                ? "Self-bot: holding. It fights and follows only; `.playerbot self go` carries on (the guide resumes where it was)."
+                : "Self-bot is off. `.playerbot self go` turns it on and starts questing.");
+            return true;
+        }
+        std::string const rest_all = mode.size() > first.size() ? mode.substr(first.size() + 1) : std::string();
+        std::string sub = rest_all.substr(0, rest_all.find(' '));
+        std::string rest = rest_all.size() > sub.size() ? rest_all.substr(sub.size() + 1) : std::string();
+        while (!rest.empty() && rest.front() == ' ') rest.erase(rest.begin());
+
+        // `guide on [guide id] | off | status | skip | reload`
+        if (first == "guide")
+        {
+            std::string line;
+            if (sub.empty() || sub == "status") { Playerbot::Guide::EnsureLoaded(); line = Playerbot::Guide::Status(me); }
+            else if (sub == "on" || sub == "auto") line = Playerbot::Guide::Enable(me, rest) + attach_note();
+            else if (sub == "off") line = Playerbot::Guide::Disable(me);
+            else if (sub == "skip") line = Playerbot::Guide::Skip(me);
+            else if (sub == "reload") { Playerbot::Guide::Reload(); line = "Guide tables reloaded."; }
+            else line = "Usage: .playerbot self guide on [guide id] | off | status | skip | reload";
+            handler->SendSysMessage(line.c_str());
+            return true;
+        }
+        // `announce off | me | party`: the self bot says what it is doing when that changes.
+        if (first == "announce")
+        {
+            if (sub == "off") Playerbot::Guide::SetAnnounce(guid, 0);
+            else if (sub == "me" || sub == "on") Playerbot::Guide::SetAnnounce(guid, 1);
+            else if (sub == "party") Playerbot::Guide::SetAnnounce(guid, 2);
+            else if (!sub.empty())
+            {
+                handler->SendSysMessage("Usage: .playerbot self announce off | me | party");
+                return true;
+            }
+            uint8 const m = Playerbot::Guide::AnnounceMode(guid);
+            handler->SendSysMessage(Trinity::StringFormat("Self-bot announce: {}.", m == 0 ? "OFF" : m == 2 ? "in party chat" : "to you only"));
+            return true;
+        }
+        // `quest on | native | off | status | until <level>|<N>h|<N>m | zone <name>|off`
+        uint8 const lvl = uint8(me->GetLevel());
+        if (sub == "on" || sub == "native")
+            handler->SendSysMessage((start_questing(sub == "native") + attach_note()).c_str());
+        else if (sub == "until")
+        {
+            uint8 until_level = 0;
+            uint32 until_unix = 0;
+            uint32 const n = uint32(std::strtoul(rest.c_str(), nullptr, 10));
+            if (!rest.empty() && (rest.back() == 'h' || rest.back() == 'm'))
+            {
+                if (n) until_unix = uint32(GameTime::GetGameTime()) + (rest.back() == 'h' ? n * 3600u : n * 60u);
+            }
+            else if (n > lvl && n <= Playerbot::MaxPlayerLevel())
+                until_level = uint8(n);
+            if (!until_level && !until_unix)
+            {
+                handler->SendSysMessage(Trinity::StringFormat("Usage: .playerbot self quest until <level above {}> | <hours>h | <minutes>m", uint32(lvl)));
+                return true;
+            }
+            Playerbot::Guide::SetRoam(guid, true);
+            Playerbot::Guide::SetRoamLimits(guid, until_level, until_unix);
+            handler->SendSysMessage(Trinity::StringFormat("Self-bot questing: ON, {}. It holds and tells you when it gets there.{}",
+                Playerbot::Guide::RoamLimitsText(guid), attach_note()));
+        }
+        else if (sub == "zone")
+        {
+            if (rest.empty() || rest == "off" || rest == "any")
+            {
+                Playerbot::Guide::SetRoamZone(guid, 0);
+                handler->SendSysMessage("Self-bot questing: any zone that fits your level.");
+                return true;
+            }
+            uint32 found = 0;
+            std::string found_name;
+            bool wrong_level = false;
+            for (AreaTableEntry const* a : sAreaTableStore)
+            {
+                if (!a || a->ParentAreaID) continue;
+                std::string const nm = a->AreaName[LOCALE_enUS];
+                std::string low = nm;
+                for (char& ch : low) if (ch >= 'A' && ch <= 'Z') ch = char(ch + 32);
+                if (low.rfind(rest, 0) != 0) continue;
+                uint8 zlo = 0, zhi = 0;
+                if (!Playerbot::V2::World::VanillaZoneLevelRange(a->ID, zlo, zhi)) continue;
+                if (int32(lvl) < int32(zlo) - 2 || int32(lvl) > int32(zhi) + 3) { wrong_level = true; continue; }
+                found = a->ID; found_name = nm;
+                if (low == rest) break;
+            }
+            if (!found)
+            {
+                handler->SendSysMessage(Trinity::StringFormat("{} Zones for level {}: {}.",
+                    wrong_level ? "That zone does not fit your level." : "No questing zone by that name.", uint32(lvl),
+                    Playerbot::V2::World::VanillaLevelPlaces(lvl)));
+                return true;
+            }
+            if (!Playerbot::Guide::RoamEnabled(guid)) Playerbot::Guide::SetRoam(guid, true);
+            Playerbot::Guide::SetRoamZone(guid, found);
+            handler->SendSysMessage(Trinity::StringFormat("Self-bot questing: ON, in {} only (`.playerbot self quest zone off` for any zone).{}",
+                found_name, attach_note()));
+        }
+        else if (sub == "off")
+        {
+            Playerbot::Guide::SetRoam(guid, false);
+            handler->SendSysMessage("Self-bot questing: OFF. It fights and follows, nothing more.");
+        }
+        else if (sub.empty() || sub == "status")
+            handler->SendSysMessage(SelfQuestingLine(me).c_str());
+        else
+            handler->SendSysMessage("Usage: .playerbot self quest on | native | off | status | until <level>|<N>h|<N>m | zone <name>|off");
+        return true;
+    }
+
+    static bool HandleSelf(ChatHandler* handler, Tail arg)   // Tail: the whole rest of the line ("move off"); a std::string takes one word only
     {
         Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();   // replies in the player's language
         if (!Playerbot::Services::Initialized())
@@ -8952,86 +9811,174 @@ public:
             return false;
         }
         Player* me = sess->GetPlayer();
-        const Playerbot::BotId id = me->GetGUID().GetCounter();
-        const bool is_bot      = Playerbot::Services::Lifecycle().is_bot(id);
-        const bool is_attached = Playerbot::Services::Registry().has(id);
+        namespace SC = Playerbot::SelfControl;
+        // The words are parsed by SelfControl::Parse (pure, tested); on, off and the feature changes go through the controller the
+        // add-on's SELF message uses too (Session/SelfBotController.h). Every reply that shows the state ends with the status line
+        // (key=value), so a script or a later add-on can read it.
+        if (HandleSelfQuesting(handler, me, std::string(arg)))
+            return true;
+        SC::Command const cmd = SC::Parse(arg);
+        auto const status_line = [handler, me](SC::FeatureGroup const* only)
+        {
+            SC::SelfStatus const st = SC::Query(me);
+            handler->PSendSysMessage("Self-bot status: %s", SC::StatusLine(st, only).c_str());
+            for (std::string const& w : SC::Warnings(st.features))
+                handler->PSendSysMessage("Self-bot warning: %s", w.c_str());
+            handler->SendSysMessage(SelfQuestingLine(me).c_str());
+            if (Playerbot::Guide::IsEnabled(me->GetGUID().GetCounter()))
+            {
+                Playerbot::Guide::EnsureLoaded();
+                handler->SendSysMessage(("Self-bot guide: " + Playerbot::Guide::Status(me)).c_str());
+            }
+        };
+        auto const help = [handler]()
+        {
+            handler->SendSysMessage("Usage: .playerbot self on [<feature> ...] | off | status [general|combat|tank|healer|dps] | help | reset");
+            handler->SendSysMessage("       .playerbot self go [native] | stop | quest on|native|off|status|until <level>|<N>h|zone <name>|off");
+            handler->SendSysMessage("       .playerbot self guide on [id]|off|status|skip|reload | announce off|me|party");
+            handler->SendSysMessage("       .playerbot self set <feature> on|off [...] | <feature> on|off | only <feature> [...]");
+            handler->SendSysMessage("       .playerbot self role auto|tank|healer|dps | mode auto|combat|raid|custom | preset solo|dungeon|raid");
+            handler->SendSysMessage("       .playerbot self status raid | profile list | profile save|load|delete <name>");
+            std::string names;
+            for (SC::FeatureName const& f : SC::kFeatures)
+            {
+                if (!names.empty()) names += ", ";
+                names += std::string(f.name) + " (" + f.label + ")";
+            }
+            handler->PSendSysMessage("Features: %s, all.", names.c_str());
+        };
 
-        std::string mode = arg;
-        for (char& c : mode) if (c >= 'A' && c <= 'Z') c = char(c + 32);
-        if (mode.empty() || mode == "status")
+        switch (cmd.verb)
         {
-            handler->PSendSysMessage(
-                "Self-bot: marked=%s attached=%s (use `on`/`off` to toggle).",
-                is_bot ? "yes" : "no",
-                is_attached ? "yes" : "no");
-            return true;
-        }
-        if (mode == "on")
-        {
-            if (is_attached)
+            case SC::Verb::Status:
+                if (cmd.raid_status)
+                {
+                    SC::SelfStatus const st = SC::Query(me);
+                    handler->PSendSysMessage("Self-bot raid: %s mode=%s role=%s", SC::GroupStatusLine(me).c_str(),
+                                             SC::ModeName(st.mode), SC::RoleName(st.role));
+                    return true;
+                }
+                status_line(cmd.has_group ? &cmd.group : nullptr);
+                return true;
+            case SC::Verb::Profile:
             {
-                handler->SendSysMessage("Self-bot is already attached.");
+                if (cmd.profile == SC::ProfileAction::List)
+                {
+                    std::vector<std::string> const names = SC::ListProfiles(me);
+                    std::string joined;
+                    for (std::string const& n : names) { if (!joined.empty()) joined += ' '; joined += n; }
+                    handler->PSendSysMessage("Self-bot profiles: %s", joined.empty() ? "none" : joined.c_str());
+                    return true;
+                }
+                SC::ProfileResult r = SC::ProfileResult::NotReady;
+                char const* done = "";
+                switch (cmd.profile)
+                {
+                    case SC::ProfileAction::Save:   r = SC::SaveProfile(me, cmd.name);   done = "saved";   break;
+                    case SC::ProfileAction::Load:   r = SC::LoadProfile(me, cmd.name);   done = "loaded";  break;
+                    case SC::ProfileAction::Delete: r = SC::DeleteProfile(me, cmd.name); done = "deleted"; break;
+                    default: break;
+                }
+                switch (r)
+                {
+                    case SC::ProfileResult::Ok:
+                        handler->PSendSysMessage("Self-bot profile %s: %s.", cmd.name.c_str(), done);
+                        if (cmd.profile == SC::ProfileAction::Load)
+                            status_line(nullptr);
+                        return true;
+                    case SC::ProfileResult::NotFound:
+                        handler->PSendSysMessage("Self-bot: no profile '%s'.", cmd.name.c_str());
+                        return false;
+                    case SC::ProfileResult::Invalid:
+                        handler->PSendSysMessage("Self-bot: profile '%s' is invalid for this character; nothing changed.", cmd.name.c_str());
+                        return false;
+                    default:
+                        handler->SendSysMessage("Self-bot: could not reach the profiles.");
+                        return false;
+                }
+            }
+            case SC::Verb::Role:
+                switch (SC::SetRole(me, cmd.role))
+                {
+                    case SC::RoleResult::Set:
+                        handler->PSendSysMessage("Self-bot role: %s.", SC::RoleName(cmd.role));
+                        break;
+                    case SC::RoleResult::NotForClass:
+                        handler->PSendSysMessage("Self-bot: your class cannot play the role %s.", SC::RoleName(cmd.role));
+                        return false;
+                    case SC::RoleResult::NotReady:
+                        handler->SendSysMessage("Self-bot: could not set the role.");
+                        return false;
+                }
+                status_line(nullptr);
+                return true;
+            case SC::Verb::Help:
+                help();
+                return true;
+            case SC::Verb::Mode:
+                SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
+                SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
+                handler->PSendSysMessage("Self-bot mode: %s.", SC::ModeName(cmd.mode));
+                status_line(nullptr);
+                return true;
+            case SC::Verb::Reset:
+                SC::SetFeatures(me, SC::kSelfDefault);
+                SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
+                handler->SendSysMessage("Self-bot: every feature is on again.");
+                status_line(nullptr);
+                return true;
+            case SC::Verb::Set:
+            case SC::Verb::Only:
+                SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
+                SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
+                status_line(nullptr);
+                return true;
+            case SC::Verb::On:
+            {
+                // With features named, only those (as `only`); without, the last choice (all at first).
+                if (cmd.on)
+                {
+                    SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
+                    SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
+                }
+                switch (SC::Activate(me, SC::KeyPolicy::KeepKeys))
+                {
+                    case SC::OnResult::AlreadyAttached:
+                        handler->SendSysMessage("Self-bot is already attached.");
+                        break;
+                    case SC::OnResult::Attached:
+                        handler->SendSysMessage(
+                            "Self-bot: ON. Bot logic now drives your character. Your client input still works: pressing movement "
+                            "keys interrupts the bot logic's moves. Use `.playerbot self off` to detach; it also ends when you log out.");
+                        handler->SendSysMessage("It fights and follows only. `.playerbot self go` starts questing (the Polestar guide when one fits).");
+                        break;
+                    case SC::OnResult::NotReady:
+                        handler->SendSysMessage("Self-bot: could not attach.");
+                        return false;
+                }
+                status_line(nullptr);
                 return true;
             }
-            // Mark + adopt to self (account-bound) for this session only. A transient mark, as the add-on's self toggle does: the
-            // saved mark brought the bot logic back at every login and the player had to turn it off by hand (Session/HumanLogin.h).
-            if (!is_bot)
-                Playerbot::Services::Lifecycle().mark_as_bot_transient(id);
-            Playerbot::Services::Owners().SetOwner(
-                id, sess->GetAccountId(), /*player_guid=*/ 0u);
-            if (!Playerbot::Services::Registry().has(id))
-            {
-                Playerbot::BotPersonality personality =
-                    Playerbot::Services::Config().random_personality()
-                        ? Playerbot::RandomPersonality(Playerbot::SeedForBot(id))
-                        : Playerbot::DefaultPersonality();
-                Playerbot::Services::Registry().register_bot(
-                    id, personality,
-                    Playerbot::BotRng{Playerbot::SeedForBot(id)});
-                Playerbot::Services::Scheduler().register_bot(
-                    id, Playerbot::ActivityTier::Idle);
-            }
-            handler->SendSysMessage(
-                "Self-bot: ON. Bot logic now drives your character. Your client "
-                "input still works â pressing movement keys interrupts the "
-                "Bot logic's move intents. Use `.playerbot self off` to detach; it also ends when you log out.");
-            return true;
-        }
-        if (mode == "off")
-        {
-            if (!is_bot && !is_attached)
-            {
-                handler->SendSysMessage("Self-bot is not attached.");
+            case SC::Verb::Off:
+                switch (SC::Deactivate(me))
+                {
+                    case SC::OffResult::NotAttached:
+                        handler->SendSysMessage("Self-bot is not attached.");
+                        break;
+                    case SC::OffResult::Detached:
+                        handler->SendSysMessage("Self-bot: OFF. Bot logic detached. You are back to manual control.");
+                        break;
+                    case SC::OffResult::NotReady:
+                        handler->SendSysMessage("Self-bot: could not detach.");
+                        return false;
+                }
+                status_line(nullptr);
                 return true;
-            }
-            if (Playerbot::Services::Registry().has(id))
-            {
-                Playerbot::Services::Scheduler().unregister_bot(id);
-                Playerbot::Services::Snapshots().remove(id);
-                Playerbot::Services::Registry().unregister_bot(id);
-            }
-            // As the add-on's self toggle (AddonControl HandleSelfToggle): the player's own character loses the mark for good, a bot
-            // pool character someone plays by hand keeps its database row.
-            if (is_bot)
-            {
-                Playerbot::V2::HumanLoginAction const action = Playerbot::V2::HumanClientAction(true, false,
-                    Playerbot::Services::Accounts().is_pool_account(sess->GetAccountId()));
-                if (action == Playerbot::V2::HumanLoginAction::Release)
-                    Playerbot::Services::Lifecycle().unmark_as_bot(id);
-                else if (action == Playerbot::V2::HumanLoginAction::SkipThisLogin)
-                    Playerbot::Services::Lifecycle().unmark_as_bot_transient(id);
-            }
-            Playerbot::Services::Owners().ClearOwner(id);
-            // The bot logic's last move (a path to a quest giver, a follow, a chase) is a server spline the client cannot steer out of:
-            // it kept the character for up to a minute after `off` (Discord 11-20, Oxide). Stop it and hand control back.
-            me->GetMotionMaster()->Clear();
-            me->StopMoving();
-            me->SetClientControl(me, true);
-            handler->SendSysMessage(
-                "Self-bot: OFF. Bot logic detached. You are back to manual control.");
-            return true;
+            case SC::Verb::Invalid:
+                break;
         }
-        handler->PSendSysMessage("Usage: .playerbot self on | off | status");
+        handler->PSendSysMessage("Self-bot: %s.", cmd.error.c_str());
+        help();
         return false;
     }
 

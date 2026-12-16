@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -144,8 +145,10 @@ struct ScenarioDef
     // "attack" once the tank has it, fights the tank's target, and walks on when the group has its health and mana back.
     bool player_lead = false;
     // "Tank leads" (`lead on`): the stand-in is made the group leader and a player as above, but plays the player who follows his tank
-    // (PlayStandIn) while the bot tank leads the run. The run fails if the tank ever holds a trash pull for mana (limits.no_mana_hold):
-    // a player's five-man waits for mana only before a boss, for a healer low on it (GitHub #23, 2026-11-22).
+    // (PlayStandIn) while the bot tank leads the run. The run fails if the tank ever holds a trash pull for mana with nobody under the
+    // mark the bots drink at and nobody drinking (limits.no_mana_hold): a player's five-man waits for mana before a boss, for a healer low
+    // on it (GitHub #23, 2026-11-22), and on trash only for a nearly dry healer (Classic::kLedTrashHealerManaPct), a bot under the mark
+    // it drinks at, or anyone still sitting with a drink (bug 648, Classic::LedMemberHoldsPull).
     bool tank_lead = false;
     // Checkpoint starts (`scenario run <name>@<key>`): the squad enters at the entrance as usual, then is moved to a spot in sight of the first
     // spawn of the checkpoint's creature (a boss or a pack's mob) and plays on from there, bot-led and with no Hold, so a run does not replay
@@ -255,7 +258,6 @@ inline constexpr DungeonRow kDungeons[] = {
     // City of Dalaran (Forever, map 2959): the Sewer Grate lands the party at the sewer start next to Rexxie Copperclutch
     // (classic_instance_city_of_dalaran.cpp CodSewerLanding); the two sewer bosses first, the city opens after both.
     { "cod_atrexis",          "City of Dalaran: level 33 party to Atrexis the Grave Knight", 2959, 309.8f, 384.0f, 67.5f, 223.f, 33, 247126, "Atrexis the Grave Knight", 25 },
-    { "cod_lyn",              "City of Dalaran: level 33 party to Lyn the Ignored", 2959, 309.8f, 384.0f, 67.5f, 223.f, 33, 247032, "Lyn the Ignored", 25 },
     { "smlibrary_loksey",     "Scarlet Monastery Library: level 33 party to Houndmaster Loksey", 189, 253.672f, -206.624f, 18.6773f, 270.f, 33, 3974, "Houndmaster Loksey", 20 },
     // The same run at level 36, the Library's own level: a failure at 33 that passes here is the low end of the level range, not a bot bug.
     { "smlibrary_loksey36",   "Scarlet Monastery Library: level 36 party to Houndmaster Loksey", 189, 253.672f, -206.624f, 18.6773f, 270.f, 36, 3974, "Houndmaster Loksey", 20 },
@@ -273,6 +275,9 @@ inline constexpr DungeonRow kDungeons[] = {
     { "zf_antusul",           "Zul'Farrak: level 48 party to Antu'sul",                    209,  1212.67f,    842.04f,      8.93346f, 360.f, 48,  8127, "Antu'sul",           25 },
     { "st_mijan",             "Sunken Temple: level 50 party to Mijan",                    109,  -315.903f,  100.197f, -131.849f,  180.f, 50,  5717, "Mijan",              25 },
     { "brd_roccor",           "Blackrock Depths: level 54 party to Lord Roccor",           230,   456.929f,    34.0923f,  -68.0896f, 270.f, 54,  9025, "Lord Roccor",        20 },
+    // bug 454 (28 Nov): past Houndmaster Grebmar the tank went up through the ceiling to Pyromancer Loregrain. The way to him goes
+    // through the Ring of Law and round the stands (0072): brd454 r4 (30 Nov) was still in the corridor under him at 35 minutes.
+    { "brd_loregrain",        "Blackrock Depths: level 56 party to Pyromancer Loregrain",  230,   456.929f,    34.0923f,  -68.0896f, 270.f, 56,  9024, "Pyromancer Loregrain", 60 },
     { "lbrs_omokk",           "Lower Blackrock Spire: level 56 party to Highlord Omokk",   229,    78.3534f, -226.841f,   49.7662f, 270.f, 56,  9196, "Highlord Omokk",     25 },
     { "dmeast_zevrim",        "Dire Maul East: level 56 party to Zevrim Thornhoof",        429,  -203.166f, -322.997f,   -2.72467f, 270.f, 56, 11490, "Zevrim Thornhoof",   25 },
     { "dmwest_tendris",       "Dire Maul West: level 57 party to Tendris Warpwood",        429,    33.1083f,  158.977f,  -3.47126f,  45.f, 57, 11489, "Tendris Warpwood",   25 },
@@ -1249,6 +1254,30 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             // is the map 90 creature and object spawns' extent (x -910..-361, y -140..721, z -334..-148) with 50 y around it.
             if (std::string(r.name) == "gnomeregan_electrocutioner")
                 d.limits.bounds = { true, -960.f, -311.f, -190.f, 771.f, -384.f, -98.f };
+            // bug 652 (10 Dec): the group stood and fought at z 77.2 on the grid under Rethilgore's room floor (81.18) and the run still
+            // passed. The box is the room: its floor model at 81.18 (sfk652 r2, from z 82.5) over x -253..-238, y 2121..2141, and up to the
+            // floor's height; the corridor at 76.9 that leads in (the run's start, -228.2,2111.4) is outside it.
+            // sfk652 r6 (10 Dec): with that room closed the group takes the real way round, through the hall east of it, and that hall has
+            // the same grid under its floor (bots and worgs at 76.5-77.2 under the floor at 81.3, the tank going up and down at the tile
+            // border y 2133.3 for 45 s) and a lower layer at 73.8 under the corridor and the stairs up from it (the mage stood there 45 s).
+            // Boxes: the hall's floor plan up to just under its lowest floor (80.2), the halls north of the tile border (floors 79.8+),
+            // and under the corridor (its floor at 76.9-77.0, spawns at 76.98) down from 76.0.
+            if (std::string(r.name) == "sfk_rethilgore")
+            {
+                d.limits.under_floor_ms = 5000;
+                d.limits.under_floor_boxes = {
+                    { true, -258.f, -236.f, 2117.f, 2145.f, 70.f, 80.5f },     // Rethilgore's room
+                    { true, -213.4f, -192.f, 2112.5f, 2133.3f, 70.f, 79.5f },  // the hall east of it
+                    { true, -234.8f, -192.f, 2133.3f, 2176.f, 70.f, 79.f },    // north of the tile border
+                    { true, -223.6f, -192.f, 2091.f, 2112.5f, 70.f, 76.f },    // under the corridor and the stairs up from it
+                    // Between the room box and the hall, under the room's east floor (80.7-81.5): the priest stood at 77.2 at
+                    // (-213.9, 2130.7) in r7. South of y 2124 the ramp up from the corridor (#3478) is under 80 y, so the box stops there.
+                    { true, -236.f, -213.4f, 2124.f, 2133.3f, 70.f, 79.5f },
+                    // The grid east of x -192 (#2270-#2273, #2298, #2299: 77.4-78.5, no model). Under 78.8: #2292 at (-178, 2135)
+                    // starts at 79.0 (sfk652 r8 run 2: hunter, tank and rogue at -192.0, 2157-2176, 77.2).
+                    { true, -192.f, -164.f, 2133.3f, 2178.f, 70.f, 78.8f },
+                };
+            }
             // The same dungeon led like the owner leads his bots (ScenarioDef::player_lead): the rogue is the player, walks the route,
             // calls the pulls and the attacks; the rest play as a player's group (the group fight, the autopilot stood down).
             static std::deque<std::string> s_led_names;
@@ -1336,6 +1365,11 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             // No route yet, so no route crumbs to stage on: the runner searches a ring round each boss. The Abandoned has no spawn
             // (the statue summons him), so he has no checkpoint: a checkpoint starts the squad in sight of its creature's spawn.
             d.checkpoints = { { "witherfang", 250483 }, { "baron", 250660 }, { "rathmael", 250657 }, { "bjork", 256097 } };
+            // Bjork walks a patrol from his yard (1828,440) west to (1653,356), 54 y from where The Abandoned lands: in rol_full scan66
+            // (23 Nov) he walked into the fight at the statue and died with The Abandoned's waves at 1022 s, before the group reached
+            // Rath'mael's graveyard, and the run ended there as "Rath'mael skipped". A patrolling boss that joins a fight is the
+            // dungeon as players meet it; the clear goes on to Rath'mael. The goal counts once the checkpoint bosses are dead too.
+            d.goal_after_checkpoints = true;
             v.push_back(std::move(d));
         }
         // Excavation Site: Wetlands (Forever, map 2998), the entrance to the Relic Guardian: Saltspine, Shadetooth, the Highland Horror,
@@ -1405,7 +1439,11 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
                 { { "stockade_full", "Stormwind Stockade: level 27 party, entrance to Bazil Thredd",
                     34, 48.9849f, 0.483882f, -16.3942f, 360.f, 27, 1716, "Bazil Thredd", 30 },
                   { true, -1.f, 222.f, -161.f, 167.f, -85.f, 34.f },
-                  { { "targorr", 1696 }, { "kam", 1666 }, { "hamhock", 1717 }, { "dextren", 1663 }, { "bazil", 1716 } } },
+                  { { "targorr", 1696 }, { "kam", 1666 }, { "hamhock", 1717 }, { "dextren", 1663 }, { "bazil", 1716 } },
+                  // Bazil Thredd ends the south wing and Dextren Ward the north one; the bots clear the south wing first
+                  // (StockadeScript's order), so Bazil falls before Dextren and the run ended there as "Dextren skipped"
+                  // (stockade_full_tanklead dfull-1211). The clear counts once both wings' bosses are dead.
+                  0, 0, true },
                 { { "smgraveyard_full", "Scarlet Monastery Graveyard: level 30 party, entrance to Bloodmage Thalnos",
                     189, 1687.27f, 1050.09f, 18.6773f, 90.f, 30, 4543, "Bloodmage Thalnos", 30 },
                   { true, 70.f, 2019.f, -497.f, 1482.f, -58.f, 83.f },
@@ -1577,8 +1615,9 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             d.limits.bounds = { true, 21.f, 506.f, 125.f, 446.f, 8.f, 345.f };
             d.full_clear = true;
             // Staging spots: crumbs of the 0048 route 30-50 y of walk before each boss; the Shade's is where the portal lands.
+            // No Lyn the Ignored: she has no standing spawn and only rises when a player burns the Tome of Dalaran in the
+            // Summoning Circle (2026_11_29_42), so a run that never burns it has no Lyn to kill.
             d.checkpoints = { { "atrexis", 247126, 214.87f, 342.47f, 64.55f },
-                              { "lyn", 247032, 236.27f, 221.78f, 64.11f },
                               { "devourer", 246008, 128.80f, 337.42f, 101.80f },
                               { "anomaly", 245999, 120.18f, 223.96f, 106.16f },
                               { "enigma", 246016, 326.36f, 198.89f, 90.80f },
@@ -1660,7 +1699,7 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             v.push_back(std::move(d));
         }
         // The Shaper's Terrace (Forever, map 3001), live's landing ledge to Nanaya: the jump into the pool, then Cinder,
-        // Snowtalon, Vitrix, Tor'Rel and Izha'Rel, Venomridge, Bolt, Thunderhoof, King Op, the Direhorn Matriarch, Nanaya (the route
+        // Snowtalon, Tor'Rel and Izha'Rel, Vitrix, Venomridge, Bolt, Thunderhoof, King Op, the Direhorn Matriarch, Nanaya (the route
         // and ShapersTerraceScript's order). Bot-led, at 60: live's bosses are 61-62 (world 2026_11_25_83/84), made for a party at 60.
         // Not the Titanosaur: he stands behind the Titanic Door, live's locked raid gate.
         {
@@ -1787,6 +1826,40 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             if (std::string(d.name) == "damage_parity_rogue") d.parity_spec = 260u;     // Assassination, the build the runs have played
             if (std::string(d.name) == "damage_parity_priest") d.parity_spec = 258u;    // Shadow
             if (std::string(d.name) == "damage_parity_druid") d.parity_spec = 102u;     // Balance (the cat is damage_parity_druid_cat)
+        }
+        // Every five-man whole-dungeon clear also as "the tank leads" (`<name>_tanklead`): the stand-in rogue is the player who follows his
+        // bot tank, the way a player runs a dungeon with four bots (st_full_tanklead, forum 2026-12-06, was the only one). No stop for
+        // mana on trash, the bots drink below 60 % like a player's, and 30 minutes on top of the plain run for the waits on bots catching up.
+        {
+            static std::deque<std::string> s_tanklead_names;   // ScenarioDef carries char const*
+            std::set<std::string> have;
+            for (ScenarioDef const& d : v)
+                have.insert(d.name);
+            std::vector<ScenarioDef> const plain(v);
+            for (ScenarioDef const& d : plain)
+            {
+                std::string const name = d.name;
+                if (!d.full_clear || d.goal != ScenarioGoalKind::KillCreature || d.arrive_near_entry || d.squad.size() != 5 || d.stand_in ||
+                    name.size() < 5 || name.compare(name.size() - 5, 5, "_full") != 0 || have.count(name + "_tanklead"))
+                    continue;
+                bool has_rogue = false;
+                for (ScenarioMember const& m : d.squad)
+                    if (m.name == "Scnrogue")
+                        has_rogue = true;
+                if (!has_rogue)
+                    continue;
+                ScenarioDef t = d;
+                s_tanklead_names.push_back(name + "_tanklead");
+                s_tanklead_names.push_back(std::string(d.summary) + ", the tank leads (lead on): the group kept together, no stop for mana on trash");
+                t.name = s_tanklead_names[s_tanklead_names.size() - 2].c_str();
+                t.summary = s_tanklead_names.back().c_str();
+                t.stand_in = "Scnrogue";
+                t.tank_lead = true;
+                t.limits.no_mana_hold = true;
+                t.limits.pull_ready_mana_pct = 60.f;   // a player's bots drink below 60 % (Classic::kLedDrinkBelowManaPct)
+                t.timeout_ms = d.timeout_ms + 30u * 60u * 1000u;
+                v.push_back(std::move(t));
+            }
         }
         v.push_back(MakeScorecardScenario());
         static std::deque<std::string> s_support_names;   // ScenarioDef carries char const*

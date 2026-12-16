@@ -26,6 +26,7 @@
 #include "CharacterPackets.h"
 #include "ChatPackets.h"
 #include "ClientConfigPackets.h"
+#include "CombatLogWatch.h"
 #include "Containers.h"
 #include "DatabaseEnv.h"
 #include "FriendsService.h"
@@ -42,6 +43,7 @@
 #include "MiscPackets.h"
 #include "ObjectMgr.h"
 #include "OutdoorPvPMgr.h"
+#include "ObjectAccessor.h"
 #include "PacketUtilities.h"
 #include "Player.h"
 #include "QueryHolder.h"
@@ -54,6 +56,7 @@
 #include "World.h"
 #include "WorldSocket.h"
 #include <boost/circular_buffer.hpp>
+#include <zlib.h>
 
 namespace {
 
@@ -384,6 +387,49 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
             _classicCharacterMailDataTimer -= diff;
     }
 
+    // Classic 1.60: finish a character delete once the bot playing that character has left the world (HandleCharDeleteOpcode)
+    if (!_pendingCharDelete.IsEmpty() && updater.ProcessUnsafe())
+    {
+        if (!ObjectAccessor::FindConnectedPlayer(_pendingCharDelete))
+        {
+            ObjectGuid const guid = _pendingCharDelete;
+            _pendingCharDelete.Clear();
+            if (!_player && m_playerLoading.IsEmpty())
+                DeleteCharacter(guid);
+            else
+                SendCharDelete(CHAR_DELETE_FAILED);
+        }
+        else if (_pendingCharDeleteTimer <= diff)
+        {
+            sScriptMgr->OnPlayerFailedDelete(_pendingCharDelete, GetAccountId());
+            _pendingCharDelete.Clear();
+            SendCharDelete(CHAR_DELETE_FAILED);
+        }
+        else
+            _pendingCharDeleteTimer -= diff;
+    }
+
+    // Classic 1.60: go on with a login once the bot playing that character has left the world (HandlePlayerLoginOpcode)
+    if (_pendingLoginAfterBot && updater.ProcessUnsafe())
+    {
+        if (!PlayerLoading() || _player)
+            _pendingLoginAfterBot = false;
+        else if (!ObjectAccessor::FindConnectedPlayer(m_playerLoading))
+        {
+            _pendingLoginAfterBot = false;
+            SendConnectToInstance(WorldPackets::Auth::ConnectToSerial::WorldAttempt1);
+        }
+        else if (_pendingLoginAfterBotTimer <= diff)
+        {
+            TC_LOG_ERROR("network", "Account ({}) can't login with character ({}): its bot did not leave the world in time.",
+                GetAccountId(), m_playerLoading.ToString());
+            _pendingLoginAfterBot = false;
+            AbortLogin(WorldPackets::Character::LoginFailureReason::DuplicateCharacter);
+        }
+        else
+            _pendingLoginAfterBotTimer -= diff;
+    }
+
     ///- Retrieve packets from the receive queue and call the appropriate handlers
     /// not process packets if socket already closed
     WorldPacket* packet = nullptr;
@@ -426,7 +472,7 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
                             sScriptMgr->OnPacketReceive(this, *packet);
                             opHandle->Call(this, *packet);
                         }
-                        else
+                        else if (packet->GetOpcode() != CMSG_LOOT_ITEM) // a dropped auto loot repeat (see EvaluateOpcode) is only skipped
                             processedPackets = MAX_PROCESSED_PACKETS_IN_SAME_WORLDSESSION_UPDATE;   // break out of packet processing loop
                     }
                     // lag can cause STATUS_LOGGEDIN opcodes to arrive after the player started a transfer
@@ -483,8 +529,10 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
                         , GetPlayerInfo());
                     break;
                 case STATUS_UNHANDLED:
-                    TC_LOG_ERROR("network.opcode", "Received not handled opcode {} from {}", GetOpcodeNameForLogging(static_cast<OpcodeClient>(packet->GetOpcode()))
-                        , GetPlayerInfo());
+                    if (TryHandleMisnumberedAccountData(*packet))
+                        break;
+                    TC_LOG_ERROR("network.opcode", "Received not handled opcode {} ({} bytes) from {}", GetOpcodeNameForLogging(static_cast<OpcodeClient>(packet->GetOpcode()))
+                        , packet->size(), GetPlayerInfo());
                     break;
                 case STATUS_IGNORED:
                     break;
@@ -560,7 +608,7 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
         if (std::ranges::any_of(m_Socket, [](std::shared_ptr<WorldSocket> const& s) { return s && !s->IsOpen(); }))
         {
             expireTime -= expireTime > diff ? diff : expireTime;
-            if (expireTime < diff || forceExit || !GetPlayer())
+            if (expireTime < diff || forceExit.load(std::memory_order_relaxed) || !GetPlayer())
             {
                 for (std::shared_ptr<WorldSocket>& socket : m_Socket)
                 {
@@ -595,6 +643,9 @@ void WorldSession::LogoutPlayer(bool save)
         // Captured early because the bot-only per-character offline write
         // below runs after _player is nulled out by SetPlayer(nullptr).
         uint64 const playerGuidLow = _player->GetGUID().GetCounter();
+
+        // a GM's combat log watch (.gm combatlog) ends with the GM's logout
+        CombatLogWatch::Stop(_player->GetGUID());
 
         if (!_player->GetLootGUID().IsEmpty())
             DoLootReleaseAll();
@@ -760,14 +811,14 @@ void WorldSession::KickPlayer(std::string_view reason)
     // A headless bot session has no socket to close; flag the exit directly so BotSession::Update
     // logs the bot out and the session manager reaps it (failed logins, GM kick/ban).
     if (IsBot())
-        forceExit = true;
+        forceExit.store(true, std::memory_order_relaxed);
 
     for (std::shared_ptr<WorldSocket> const& socket : m_Socket)
     {
         if (socket)
         {
             socket->CloseSocket();
-            forceExit = true;
+            forceExit.store(true, std::memory_order_relaxed);
         }
     }
 }
@@ -977,14 +1028,73 @@ void WorldSession::SetAccountData(AccountDataType type, time_t time, std::string
 
 void WorldSession::SendAccountDataTimes(ObjectGuid playerGuid, uint32 mask)
 {
+    SystemTimePoint const now = GameTime::GetSystemTime();
     WorldPackets::ClientConfig::AccountDataTimes accountDataTimes;
     accountDataTimes.PlayerGuid = playerGuid;
-    accountDataTimes.ServerTime = GameTime::GetSystemTime();
+    accountDataTimes.ServerTime = now;
+
+    // Clients 71139 and later load their local character bindings when the times match and then put the Classic or Enhanced movement
+    // preset back over them, so saved keys came back unbound after a relog. A fresh time makes the client download the saved bindings
+    // instead, and it keeps them (Karrz1/ForeverCore#513, tested there on 71139). Only the time in memory changes; the stored row does not.
+    if (GetClientBuild() >= 71139 && playerGuid.IsPlayer() && (mask & (1 << PER_CHARACTER_BINDINGS_CACHE)))
+    {
+        AccountData& bindings = _accountData[PER_CHARACTER_BINDINGS_CACHE];
+        if (!bindings.Data.empty())
+            bindings.Time = std::max(bindings.Time, SystemTimePoint::clock::to_time_t(now));
+    }
+
     for (uint32 i = 0; i < NUM_ACCOUNT_DATA_TYPES; ++i)
         if (mask & (1 << i))
             accountDataTimes.AccountTimes[i] = GetAccountData(AccountDataType(i))->Time;
 
     SendPacket(accountDataTimes.Write());
+}
+
+// Karrz1/ForeverCore#507: on clients 71139 and later, account data (key bindings, macros) changed during play never reached the server;
+// only the uploads of the first seconds after entering the world were stored. Those come on CMSG_UPDATE_ACCOUNT_DATA. The same players
+// send a message our table maps to an unhandled opcode (CMSG_QUICK_JOIN_REQUEST_INVITE_WITH_CONFIRMATION, which Classic does not have)
+// at irregular times during play, which fits a mid-session upload on a number our table has wrong. An unhandled message whose payload
+// reads as a whole account data upload (type in range, the compressed data inflates to exactly the stated size, nothing left over) is
+// taken as one. A message of another kind does not pass that: its bytes would have to be a valid zlib stream of the right size.
+bool WorldSession::TryHandleMisnumberedAccountData(WorldPacket const& packet)
+{
+    // int64 time, uint32 size, packed guid (2 bytes at least), int32 type, uint32 compressed size, a zlib stream (8 bytes at least)
+    if (packet.size() < 8 + 4 + 2 + 4 + 4 + 8)
+        return false;
+
+    WorldPacket copy(packet);
+    copy.rpos(0);
+    copy.SetOpcode(CMSG_UPDATE_ACCOUNT_DATA);
+    WorldPackets::ClientConfig::UserClientUpdateAccountData upload(std::move(copy));
+    try
+    {
+        upload.Read();
+    }
+    catch (std::exception const&)
+    {
+        return false;
+    }
+
+    if (upload.GetRawPacket()->rpos() != upload.GetRawPacket()->size())
+        return false;
+
+    if (upload.DataType < 0 || upload.DataType >= NUM_ACCOUNT_DATA_TYPES || !upload.Size || upload.Size > 0x100000 || upload.CompressedData.empty())
+        return false;
+
+    if (!upload.PlayerGuid.IsEmpty() && !upload.PlayerGuid.IsPlayer())
+        return false;
+
+    std::string inflated(upload.Size, '\0');
+    uLongf realSize = upload.Size;
+    if (uncompress(reinterpret_cast<Bytef*>(inflated.data()), &realSize, upload.CompressedData.data(), upload.CompressedData.size()) != Z_OK
+        || realSize != upload.Size)
+        return false;
+
+    TC_LOG_INFO("network", "Account data upload received on {} (client build {}): account {}, type {}, size {}; stored as CMSG_UPDATE_ACCOUNT_DATA",
+        GetOpcodeNameForLogging(static_cast<OpcodeClient>(packet.GetOpcode())), GetClientBuild(), GetAccountId(), upload.DataType, upload.Size);
+
+    HandleUpdateAccountData(upload);
+    return true;
 }
 
 void WorldSession::LoadTutorialsData(PreparedQueryResult result)
@@ -1251,19 +1361,23 @@ bool WorldSession::IsAddonRegistered(std::string_view prefix) const
 void WorldSession::HandleUnregisterAllAddonPrefixesOpcode(WorldPackets::Chat::ChatUnregisterAllAddonPrefixes& /*packet*/) // empty packet
 {
     _registeredAddonPrefixes.clear();
+    if (Player* player = GetPlayer())
+        player->RequestCombatNameplates(false, false);
 }
 
 void WorldSession::HandleAddonRegisteredPrefixesOpcode(WorldPackets::Chat::ChatRegisterAddonPrefixes& packet)
 {
     // This is always sent after CMSG_CHAT_UNREGISTER_ALL_ADDON_PREFIXES
+    bool const announceCombatNameplates = GetClientBuild() >= 70532 && GetPlayer() &&
+        !advstd::ranges::contains(_registeredAddonPrefixes, Player::CombatNameplatePrefix) &&
+        advstd::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix);
     _registeredAddonPrefixes.insert(_registeredAddonPrefixes.end(), packet.Prefixes.begin(), packet.Prefixes.end());
-    if (_registeredAddonPrefixes.size() > WorldPackets::Chat::ChatRegisterAddonPrefixes::MAX_PREFIXES)
-    {
-        _filterAddonMessages = false;
-        return;
-    }
-
-    _filterAddonMessages = true;
+    _filterAddonMessages = _registeredAddonPrefixes.size() <= WorldPackets::Chat::ChatRegisterAddonPrefixes::MAX_PREFIXES;
+    if (advstd::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix))
+        TC_LOG_INFO("server.combatplates", "[combat_plates] {}: prefix registered (build {}, {} prefixes, filter {}), READY {}", GetPlayerInfo(),
+            GetClientBuild(), _registeredAddonPrefixes.size(), _filterAddonMessages, announceCombatNameplates ? "sent" : "not sent");
+    if (announceCombatNameplates)
+        GetPlayer()->WhisperAddon("READY", Player::CombatNameplatePrefix, false, GetPlayer());
 }
 
 void WorldSession::SetPlayer(Player* player)
@@ -1590,6 +1704,18 @@ bool WorldSession::DosProtection::EvaluateOpcode(WorldPacket& p, time_t time) co
     if (++packetCounter.amountCounter <= maxPacketCounterAllowed)
         return true;
 
+    // Auto loot with full bags (or an item the player already holds the maximum of) asks for that item again every frame, once per
+    // item it cannot take. At a high frame rate with a few such items that still passes any fixed limit (Discord 11-22: 148 fps,
+    // three "can't carry any more" items, kicked). Every one of those requests only earns an error answer, so the extra ones are
+    // dropped for the rest of the second instead of kicking a player who did nothing wrong.
+    if (p.GetOpcode() == CMSG_LOOT_ITEM)
+    {
+        if (packetCounter.amountCounter == maxPacketCounterAllowed + 1)
+            TC_LOG_DEBUG("network", "AntiDOS: Account {}, Character: {}, more than {} CMSG_LOOT_ITEM this second, the rest are dropped",
+                Session->GetAccountId(), Session->GetPlayerName(), maxPacketCounterAllowed);
+        return false;
+    }
+
     TC_LOG_WARN("network", "AntiDOS: Account {}, IP: {}, Ping: {}, Character: {}, flooding packet (opc: {} (0x{:X}), count: {})",
         Session->GetAccountId(), Session->GetRemoteAddress(), Session->GetLatency(), Session->GetPlayerName(),
         opcodeTable[static_cast<OpcodeClient>(p.GetOpcode())]->Name, p.GetOpcode(), packetCounter.amountCounter);
@@ -1728,6 +1854,15 @@ uint32 WorldSession::DosProtection::GetMaxPacketCounterAllowed(uint32 opcode) co
             // "0" is a magic number meaning there's no limit for the opcode.
             // All the opcodes above must cause little CPU usage and no sync/async database queries at all
             maxPacketCounterAllowed = 0;
+            break;
+        }
+
+        // Auto loot (or a fast-loot add-on) with full bags asks for every item again each frame until there is room: at a high frame rate
+        // that is well over the default 100 a second, and the player was kicked for it (Discord 11-14, varanday on 0.1.36.1: "flooding
+        // packet (opc: CMSG_LOOT_ITEM, count: 101)"). Each request is answered with "inventory full", nothing more.
+        case CMSG_LOOT_ITEM:
+        {
+            maxPacketCounterAllowed = 600;
             break;
         }
 

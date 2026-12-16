@@ -43,6 +43,14 @@ class ChaseMovementGenerator : public MovementGenerator, public AbstractFollower
 
         void UnitSpeedChanged() override { _lastTargetPosition.reset(); }
 
+        // Path builds to the target that failed in a row (NoPath); 0 after one that built. A playerbot drops a target it cannot
+        // path to instead of standing still beside the fight.
+        uint8 GetNoPathStreak() const { return _noPathStreak; }
+        // The last path built to the target: its walking length and the straight distance to the target when it was built (0 before
+        // one is built). A playerbot leaves a mob that is close as the crow flies but only reachable the long way round.
+        float GetLastPathLength() const { return _lastPathLength; }
+        float GetLastStraightDist() const { return _lastStraightDist; }
+
     private:
         static constexpr uint32 RANGE_CHECK_INTERVAL = 100; // time (ms) until we attempt to recalculate
 
@@ -54,7 +62,10 @@ class ChaseMovementGenerator : public MovementGenerator, public AbstractFollower
         TimeTracker _rangeCheckTimer;
         bool _movingTowards = true;
         bool _mutualChase = true;
-        bool _throttleRepath = false;   // owner is a playerbot: see Update
+        bool _throttleRepath = false;   // owner is a playerbot, or a pet / guardian of a player: see Update
+        uint8 _noPathStreak = 0;
+        float _lastPathLength = 0.f;
+        float _lastStraightDist = 0.f;
 };
 
 #endif

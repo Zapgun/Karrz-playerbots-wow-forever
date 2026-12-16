@@ -14,6 +14,7 @@
 #include "OwnerPicks.h"
 #include "Raid/RaidOrder.h"
 #include "Quest/CompanionQuest.h"   // CompanionQuestState (companion_quest)
+#include "Guide/GuideView.h"         // GuideView (guide) - Polestar guide follower
 #include <algorithm>
 #include <array>
 #include <string>
@@ -128,6 +129,11 @@ struct InventoryItem
     // every equippable item (equip_slot != 0xFF) so the upgrade rule can
     // score against the matching equipped slot.
     ItemStatBlock stats{};
+    // An item with loot inside (ITEM_FLAG_HAS_LOOT: a clam, a sack, a lockbox), and whether its lock is still shut (a lockbox nobody
+    // picked yet). idle:open_container. APPEND-ONLY.
+    bool   openable = false;
+    bool   locked   = false;
+    int16  lock_pick_skill = -1;   // Lockpicking the shut lock asks for (Pick Lock), -1 when no Lockpicking case opens it
 };
 
 // One enumerable objective from `Quest::Objectives`. Captured per-tick so bot logic
@@ -188,7 +194,7 @@ struct QuestEntry
     uint16 level;          // Quest::GetQuestLevel
     uint16 min_level;      // Quest::GetMinLevel
     uint32 xp_reward;      // Quest::XPValue(player) snapshot
-    uint8  flags;          // bit0=repeatable, bit1=daily, bit2=weekly, bit3=dungeon, bit4=raid, bit5=group
+    uint8  flags;          // bit0=repeatable, bit1=daily, bit2=weekly, bit3=dungeon, bit4=raid, bit5=group (open world: "[Group]" or elite kill target)
     std::vector<QuestObjectiveEntry> objectives;
     // Builder marks true when any MONSTER-type objective references a
     // creature entry with zero spawns in `creature` — i.e. the kill credit
@@ -326,6 +332,11 @@ struct NearbyUnit
     // same units as stun_immune. Keeps Rend from being recast every GCD on a
     // mob that never takes it.
     bool       bleed_immune = false;
+    // The unit takes no damage of any school right now: immune to each school (template / aura immunity, a ward such as Blackthorne's
+    // Ward 1326056) or every school's damage taken cut to nothing. Hostile units (attackers + nearby_enemies). A bot outside a
+    // group fight never opens on such a mob and walks away from one that attacks it (State_InCombat [damage_immune]); the
+    // raid brain reads the schools one by one (EnemySchoolMasks).
+    bool       damage_immune = false;
     Role       role = Role::Unknown;
     ObjectGuid victim;          // Who this unit is currently attacking (Empty if none).
     // For Creature units: lower 32 bits of UNIT_NPC_FLAG_* (vendor/repair/
@@ -510,6 +521,9 @@ struct NearbyUnit
     bool       unit_in_combat = false;
     // Who `victim` is relative to this bot's group: a ThreatVictim value.
     uint8      victim_kind = 0;
+    // A creature with something in its pockets for a rogue: it has a pickpocket loot table and was not picked since its last refill
+    // (Creature::CanGeneratePickPocketLoot). Read by the rogue's Pick Pocket before the opener. APPEND-ONLY.
+    bool       has_pockets = false;
 
     // Overflow-safe HP percent — same rationale as GroupMemberSummary::hp_pct.
     int32 hp_pct() const
@@ -1073,7 +1087,8 @@ struct IdentityState
     std::string name;
     uint8       level   = 0;
     // Experience progress at the current level. xp / xp_for_level give the
-    // raw counters; rest_bonus_xp is the rested xp pool (>0 in inns/cities).
+    // raw counters; rest_bonus_xp is the rested xp pool. It fills in inns and cities but stays until it is spent, so a bot out in
+    // the world often has some: "is it in a town or an inn" is in_rest_area.
     // All zero for max-level bots since GetXP returns 0 there.
     uint32      xp                  = 0;
     uint32      xp_for_level        = 0;
@@ -1098,6 +1113,8 @@ struct IdentityState
     uint32      spec    = 0;
     uint8       gender  = 0;
     uint32      faction = 0;
+    // In a rested place now (an inn or a city: the player's resting flag), as the client shows the Zzz.
+    bool        in_rest_area = false;
 
     // Recycle-pool reset (Tier 3.1): clear the string (retain its capacity)
     // and reset every scalar to its constructed default. See
@@ -1110,6 +1127,7 @@ struct IdentityState
         honor_xp = 0; honor_xp_for_next = 0; honor_level = 0;
         honor_kills_today = 0; honor_kills_yesterday = 0; honor_kills_lifetime = 0;
         race = 0; cls = 0; team = 0; spec = 0; gender = 0; faction = 0;
+        in_rest_area = false;
     }
 };
 
@@ -1470,6 +1488,13 @@ struct CombatTargetsState
     // The bot's own chase (MoveChase) failed to build a path to this unit twice in a row (ChaseMovementGenerator::GetNoPathStreak).
     // Empty otherwise. BotAI::update drops it as a target for a while (BotAI::chase_unreachable).
     ObjectGuid              chase_nopath_target;
+    // The bot's own chase reached this unit only the long way round: the last path built to it walks more than 2.5 times the straight
+    // line and 25 y over it (ChaseMovementGenerator::GetLastPathLength). Dropped for a while like chase_nopath_target (Shadowfang Keep,
+    // bug 652, sfk652 r8: Deathstalker Adamant 24 y off behind a wall, 140 y walking; the tank went round alone through the uncleared
+    // hall and died). chase_detour_walk / _straight: those two lengths, for the log.
+    ObjectGuid              chase_detour_target;
+    float                   chase_detour_walk = 0.f;
+    float                   chase_detour_straight = 0.f;
     // Hostile ground-effect zones around the bot (see GroundHazard).
     std::vector<GroundHazard> ground_hazards;
     // LoS to each live same-map group tank (see TankLos).
@@ -1483,6 +1508,9 @@ struct CombatTargetsState
         big_raid = false;
         raid_group = false;
         chase_nopath_target = ObjectGuid::Empty;
+        chase_detour_target = ObjectGuid::Empty;
+        chase_detour_walk = 0.f;
+        chase_detour_straight = 0.f;
         victim = ObjectGuid::Empty;
         victim_pos_known = false;
         victim_x = victim_y = victim_z = 0.0f;
@@ -1877,6 +1905,15 @@ struct PetState
     // 0 = the pet has none. API::pet_cast needs the exact rank the pet holds.
     uint32                 pet_interrupt_spell = 0;
     bool                   pet_interrupt_ready = false;
+    // Scoon's DPS patch: the pet's own autocastable attacks (Bite, Claw, Lightning Breath, Scorpid Poison ...: a harmful spell with a
+    // damage effect that is not a taunt), every rank the pet holds, and which are on autocast. A hunter pet left every one of them off
+    // and only swung (dps_scorecard_raid 0.1.40: the beast mastery pet did 69-75 dps, all of it white). classic_hunter:pet_attack_autocast
+    // turns them on. pet_spell_count: every spell the pet holds, for the [pet_spells] line.
+    static constexpr size_t kMaxPetAttackSpells = 8;
+    std::array<uint32, kMaxPetAttackSpells> pet_attack_spells{};
+    uint8                  pet_attack_count = 0;
+    uint8                  pet_attack_autocast_mask = 0;
+    uint8                  pet_spell_count = 0;
 
     void reset()
     {
@@ -1900,6 +1937,10 @@ struct PetState
         pet_damage_school_mask = 0;
         pet_interrupt_spell = 0;
         pet_interrupt_ready = false;
+        pet_attack_spells.fill(0);
+        pet_attack_count = 0;
+        pet_attack_autocast_mask = 0;
+        pet_spell_count = 0;
     }
 };
 
@@ -2075,6 +2116,18 @@ struct BuyableCommodity
     uint64 fair_value_ceiling = 0;
 };
 
+// An equipment piece on the auction house the bot would wear in place of what it has (Bot/States/Rules/AuctionRules.cpp
+// idle:ah_buy_upgrade). The builder keeps only pieces the bot can wear now that beat the worn one by the same score the
+// equip rule uses, so a piece bought here is one the bot puts on once the auction mail is taken. APPEND-ONLY (POD discipline).
+struct UpgradeListing
+{
+    uint32 auction_id;
+    uint32 item_entry;
+    uint64 buyout;        // copper
+    uint8  slot;          // EquipmentSlots the piece would go to
+    uint16 gain_pct;      // how much better than the worn piece, in percent (999 = the slot is empty)
+};
+
 // Auction-house rollup. ah_competing_buyout is the lowest competing buyout
 // per bag item entry (scoped to faction house, populated only when the
 // bot is at an auctioneer). auctions_owned is the full set of listings
@@ -2106,6 +2159,10 @@ struct AuctionState
     // (Classic keeps faction and goblin markets apart) can't be priced or
     // cancelled here. APPEND-ONLY.
     uint32 at_house_id = 0;
+    // Gear upgrades on sale in the house the bot stands at, best gain first (idle:ah_buy_upgrade). Filled at an auctioneer only,
+    // for free world bots with gold to spare, capped to kMaxUpgradeListings. APPEND-ONLY.
+    static constexpr size_t kMaxUpgradeListings = 8;
+    std::vector<UpgradeListing> upgrade_listings;
 
     void reset()
     {
@@ -2114,6 +2171,7 @@ struct AuctionState
         buyable_listings.clear();
         buyable_commodities.clear();
         at_house_id = 0;
+        upgrade_listings.clear();
     }
 };
 
@@ -2764,6 +2822,38 @@ struct CraftOrderState
     void reset() { *this = CraftOrderState{}; }
 };
 
+// Fishing (idle:fishing): what the bot needs to fish where it stands. Filled by the builder for a free world bot that knows Fishing;
+// the water probe (Playerbot::FishingWaterAngle) runs at most every BotAI::kFishScanMs and its result is kept in between.
+struct FishingState
+{
+    uint32     cast_spell   = 0;       // the Fishing cast the bot knows (0 = it can't fish)
+    bool       zone_ok      = false;   // its Fishing skill reaches the zone's (Classic: no catch below it)
+    bool       water        = false;   // fishable water in front of it from where it stands, within the cast's range
+    float      water_angle  = 0.f;     // the facing toward that water
+    ObjectGuid bobber;                 // its bobber in the water, empty when none
+    bool       bobber_ready = false;   // the bobber splashed: a fish bites (GO_READY), use it now
+    // No water here: the nearest known fishing water on this map (the shore by a fishing pool's spawn, within 150 y), for
+    // idle:fishing_walk. Only for a bot that likes fishing (LikesFishing).
+    bool       spot         = false;
+    float      spot_x = 0.f, spot_y = 0.f, spot_z = 0.f;
+    // No fishing pole in the bags or the hand: the nearest vendor on this map (within 800 y, not hostile) that sells one for
+    // gold, for idle:fishing_buy_pole. pole_item 0 = none known. Only for a bot that likes fishing.
+    bool       has_pole     = false;
+    uint32     pole_vendor_entry = 0;
+    ObjectGuid pole_vendor_guid;   // the vendor itself once the bot is within 40 y of it (pole_vendor_x/y/z = where it stands)
+    uint32     pole_item    = 0;
+    uint32     pole_price   = 0;   // copper
+    float      pole_vendor_x = 0.f, pole_vendor_y = 0.f, pole_vendor_z = 0.f;
+
+    void reset() { *this = FishingState{}; }
+};
+
+// The bots that like fishing: Playerbot.World.FishingShare percent of them, always the same ones (by their id).
+inline bool LikesFishing(uint64 bot_id, uint32 share)
+{
+    return share > 0 && uint32((bot_id * 2654435761ull) >> 7) % 100u < share;
+}
+
 struct BotSnapshot
 {
     // Re-export the namespace-scope sub-struct field types under
@@ -2866,6 +2956,14 @@ struct BotSnapshot
     // The character is played from a game client (a self bot, .playerbot self) or is a player-led scenario's stand-in
     // (Scenario::PlaysAsHuman): the bot logic drives a person's character, so it never hands its group to "the human" in it.
     bool plays_as_human = false;
+    // Scoon's Polestar patch: the person turned the self bot's own questing on (`.playerbot self quest on`; self_bot below says it is
+    // a self bot). A self bot with neither that nor a Polestar guide runs no world errands (IdleRuleRegistry::tick).
+    bool self_roam = false;
+    uint32 self_zone_lock = 0;       // `.playerbot self quest zone <name>`: quest hubs only in this zone (QuestHub::IsAppropriateFor)
+    bool self_leads_group = false;   // the self bot leads its group: it wanders to quest hubs and its group follows
+    bool self_zone_fits = false;     // the zone it stands in fits its level (classic 1.12 range -2/+3): it may bind its hearth here
+    bool self_home_fits = false;     // its hearth is bound in a zone that fits its level (or a capital)
+    std::string self_dest;           // where a self bot's relocation goes (a hub or a levelling town), for its announcements
     // The bot is in a group with a player who controls it although it has no owner in that group: a world bot the player invited
     // (or a companion whose owner is not in the group). Same duty as a companion: it does what the group does, no errands, and the
     // controller's orders reach it. controller_guid is that player (the group leader when human, else the first human member).
@@ -2891,6 +2989,15 @@ struct BotSnapshot
     // The owner's "aoe off" (BotAI::aoe_denied, AoeDeny.h), mirrored by the builder: the emitter drops a spell that hits more than
     // one enemy.
     bool aoe_denied = false;
+    // A self bot's features (SelfControl.h; every other bot: all bits), mirrored by the builder so the rotation helpers that decide
+    // without an intent (threat hold, loose-mob pickup, area taunt, the healer's mana saving) can follow the player's switches.
+    uint32 self_features = 0xFFFFFFFFu;
+    // The character is a self bot: a real client driven by the bot logic (`.playerbot self on`). Its ground-hazard scan and step-out
+    // also run in the open world (other bots keep them to instances).
+    bool self_bot = false;
+    // The corpse whose loot window a self bot's client has open (the party loot window the bot opens and leaves to the client,
+    // PlayerbotAPI::LootCorpse), empty when none: out of combat the bot stands still for a few seconds while the client takes it.
+    ObjectGuid self_loot_window;
     // The owner's "focus heal <name>, <name>" (BotAI::heal_only), mirrored by the builder: when not empty the bot heals only these
     // players and itself. PickPatient keeps to them; the emitter drops any other friendly heal (the tank shield / Renew rules too).
     std::vector<ObjectGuid> heal_only;
@@ -2922,6 +3029,7 @@ struct BotSnapshot
     using AhCompetingEntry = Playerbot::AhCompetingEntry;
     using OwnedAuction     = Playerbot::OwnedAuction;
     using BuyableListing   = Playerbot::BuyableListing;
+    using UpgradeListing   = Playerbot::UpgradeListing;
     using BuyableCommodity = Playerbot::BuyableCommodity;
     AuctionState auction{};
     // Combat targets — REFACTOR_2 sub-struct. See CombatTargetsState above.
@@ -3009,6 +3117,8 @@ struct BotSnapshot
     // What a companion does with its owner's quests (accept / turn in / share / quest objects). Built by
     // CompanionQuest::BuildState on the world thread; empty for a bot that is not grouped with its owner.
     CompanionQuestState companion_quest{};
+    // Polestar guide follower (Bot/Guide): the step the character's leveling guide is on. Inactive unless `.playerbot self guide`.
+    GuideView guide{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3156,6 +3266,9 @@ struct BotSnapshot
     // CraftOrderState above.
     CraftOrderState craft_orders{};
 
+    // Fishing (idle:fishing). Appended at the END (POD-append rule).
+    FishingState fishing{};
+
     // ---- Recycle-pool reset (SNAPSHOT_PERF_BACKLOG.md Tier 3.1) ----
     // Returns this object to the exact state of a freshly default-constructed
     // BotSnapshot, but RETAINS the heap capacity of every inner container so
@@ -3184,6 +3297,12 @@ struct BotSnapshot
         owner_in_group = false;
         players_own_character = false;
         plays_as_human = false;
+        self_roam = false;
+        self_zone_lock = 0;
+        self_leads_group = false;
+        self_zone_fits = false;
+        self_home_fits = false;
+        self_dest.clear();
         led_by_player = false;
         controller_guid = ObjectGuid::Empty;
         no_tag_stance = false;
@@ -3194,6 +3313,9 @@ struct BotSnapshot
         cc_deny = 0;
         owner_picks = {};
         aoe_denied = false;
+        self_features = 0xFFFFFFFFu;
+        self_bot = false;
+        self_loot_window = ObjectGuid::Empty;
         no_fight = false;
         fight_ignore.clear();
         fight_ignore_near = false;
@@ -3228,6 +3350,7 @@ struct BotSnapshot
         group.reset();
         quest_log.reset();
         companion_quest.reset();
+        guide.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();
@@ -3244,6 +3367,7 @@ struct BotSnapshot
         pet.reset();
         archetype.reset();
         craft_orders.reset();
+        fishing.reset();
     }
 };
 

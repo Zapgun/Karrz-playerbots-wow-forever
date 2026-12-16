@@ -1,4 +1,5 @@
 #include "BotIntentEmitter.h"
+#include "ClassTables.h"   // IsTankSpec: the tank area-aggro gate
 #include <atomic>
 #include <mutex>
 #include "BotAI.h"
@@ -8,6 +9,9 @@
 #include "BotSnapshotView.h"
 #include "PullDelay.h"
 #include "Log.h"
+#include "GameTime.h"
+#include <unordered_map>
+#include <string_view>
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include <algorithm>
@@ -243,9 +247,157 @@ bool BotIntentEmitter::fight_denied(uint32 spell_id, ObjectGuid target, bool pet
     return false;
 }
 
+bool BotIntentEmitter::self_keeps(char const* what) const
+{
+    if (!school_snap_ || !school_snap_->self_bot)
+        return false;
+    static std::mutex s_mutex;
+    static std::unordered_map<BotId, uint32> s_last_ms;
+    uint32 const now = GameTime::GetGameTimeMS();
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        uint32& last = s_last_ms[bot_id_];
+        if (last != 0 && now - last < 60000u)
+            return true;
+        last = now ? now : 1u;
+    }
+    char const* rule = ai_ && ai_->last_rule_fired() ? ai_->last_rule_fired() : "?";
+    TC_LOG_INFO("playerbot.v2", "[self_keep] bot {} is a self bot: no {} on its own (last rule {})", bot_id_, what, rule);
+    return true;
+}
+
+SelfControl::Mask BotIntentEmitter::self_features_now() const
+{
+    return ai_ ? ai_->self_features() : SelfControl::kAll;
+}
+
+SelfControl::Mask BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const
+{
+    SelfControl::SpellFacts f;
+    SpellInfo const* si = spell_id ? sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE) : nullptr;
+    if (!si)
+        return SelfControl::SpellNeed(f);
+    ObjectGuid const me = school_snap_ ? school_snap_->guid : ObjectGuid::Empty;
+    ObjectGuid const my_pet = school_snap_ ? school_snap_->pet.pet_guid : ObjectGuid::Empty;
+    f.known       = true;
+    f.positive    = si->IsPositive();
+    f.has_target  = !target.IsEmpty();
+    f.on_self     = f.has_target && target == me;
+    f.on_pet      = f.has_target && !my_pet.IsEmpty() && target == my_pet;
+    f.pet_cast    = pet;
+    f.auto_repeat = si->IsAutoRepeatRangedSpell();
+    f.raid_group  = school_snap_ && school_snap_->combat.raid_group;
+    // Magic / curse vs poison / disease removal, read from a dispel effect's dispel type (also through a periodic triggered spell:
+    // Abolish Poison / Disease cure by a spell they trigger).
+    auto const note_dispel = [&f](SpellEffectInfo const& eff)
+    {
+        if (!eff.IsEffect(SPELL_EFFECT_DISPEL))
+            return;
+        uint32 const type = uint32(eff.MiscValue);
+        if (type == DISPEL_MAGIC || type == DISPEL_CURSE)
+            f.dispels = true;
+        else if (type == DISPEL_POISON || type == DISPEL_DISEASE)
+            f.cleanses = true;
+    };
+    for (SpellEffectInfo const& eff : si->GetEffects())
+    {
+        if (eff.IsEffect(SPELL_EFFECT_HEAL) || eff.IsEffect(SPELL_EFFECT_HEAL_PCT) || eff.IsEffect(SPELL_EFFECT_HEAL_MAX_HEALTH) ||
+            eff.IsAura(SPELL_AURA_PERIODIC_HEAL))
+            f.heals = true;
+        if (eff.IsEffect(SPELL_EFFECT_RESURRECT) || eff.IsEffect(SPELL_EFFECT_RESURRECT_WITH_AURA))
+            f.resurrects = true;
+        if (eff.IsEffect(SPELL_EFFECT_SUMMON_PET) || eff.IsEffect(SPELL_EFFECT_RESURRECT_PET))
+            f.summons_pet = true;
+        if (eff.IsEffect(SPELL_EFFECT_ATTACK_ME) || eff.IsAura(SPELL_AURA_MOD_TAUNT))
+            f.taunts = true;
+        if (eff.IsAura(SPELL_AURA_PERIODIC_DAMAGE) || eff.IsAura(SPELL_AURA_PERIODIC_DAMAGE_PERCENT) || eff.IsAura(SPELL_AURA_PERIODIC_LEECH))
+            f.periodic_damage = true;
+        note_dispel(eff);
+        if (eff.IsAura(SPELL_AURA_PERIODIC_TRIGGER_SPELL) && eff.TriggerSpell)
+            if (SpellInfo const* trig = sSpellMgr->GetSpellInfo(eff.TriggerSpell, DIFFICULTY_NONE))
+                for (SpellEffectInfo const& te : trig->GetEffects())
+                    note_dispel(te);
+    }
+    if (!f.positive && !f.on_self && !f.on_pet)
+    {
+        f.fight = fight_start(target, ground);
+        // A harmful spell that needs a unit target but was sent without one goes at the bot's victim: that is the unit the targeting
+        // gate checks. Ground spells and area spells around the caster (Thunder Clap, Arcane Explosion) pick no target: not gated.
+        ObjectGuid const aim = !target.IsEmpty() ? target
+                             : (ground || !school_snap_ || !si->NeedsExplicitUnitTarget()) ? ObjectGuid::Empty
+                             : school_snap_->combat.victim;
+        f.has_target = !aim.IsEmpty();
+        f.on_selection = on_selection(aim);
+        for (SpellEffectInfo const& eff : si->GetEffects())
+            if (eff.IsEffect(SPELL_EFFECT_INTERRUPT_CAST) || eff.IsAura(SPELL_AURA_MOD_SILENCE))
+                f.interrupts = true;
+        if (f.interrupts)
+            f.target_casting = target_casting(target);
+    }
+    uint32 const first = sSpellMgr->GetFirstSpellInChain(spell_id);
+    f.first_rank = first ? first : spell_id;
+    return SelfControl::SpellNeed(f);
+}
+
+bool BotIntentEmitter::on_selection(ObjectGuid target) const
+{
+    if (!school_snap_ || target.IsEmpty())
+        return true;   // nothing known, or no unit target (ground spells): not gated
+    return target == school_snap_->combat.current_target;
+}
+
+bool BotIntentEmitter::target_casting(ObjectGuid target) const
+{
+    if (!school_snap_)
+        return false;
+    ObjectGuid const t = !target.IsEmpty() ? target : school_snap_->combat.victim;
+    if (t.IsEmpty())
+        return false;
+    for (NearbyUnit const& u : school_snap_->combat.attackers)
+        if (u.guid == t) return u.is_casting;
+    for (NearbyUnit const& u : school_snap_->combat.nearby_enemies)
+        if (u.guid == t) return u.is_casting;
+    return false;
+}
+
+SelfControl::FightStart BotIntentEmitter::fight_start(ObjectGuid target, bool ground) const
+{
+    using SelfControl::FightStart;
+    if (!school_snap_)
+        return FightStart::AttacksMe;   // nothing known: not gated
+    bool const in_combat = school_snap_->vitals.in_combat;
+    if (ground)
+        return in_combat ? FightStart::AttacksMe : FightStart::New;   // an area spell in its own fight, or one that opens a fight
+    ObjectGuid const t = !target.IsEmpty() ? target
+                       : !school_snap_->combat.victim.IsEmpty() ? school_snap_->combat.victim : school_snap_->combat.current_target;
+    if (t.IsEmpty())
+        return in_combat ? FightStart::AttacksMe : FightStart::New;
+    // The bot's attackers (units that swing at it, and its PvP partners) attack it.
+    for (NearbyUnit const& u : school_snap_->combat.attackers)
+        if (u.guid == t)
+            return FightStart::AttacksMe;
+    for (NearbyUnit const& u : school_snap_->combat.nearby_enemies)
+        if (u.guid == t)
+        {
+            if (!u.unit_in_combat)
+                return FightStart::New;   // a fresh mob, also while the bot fights another one: a pull (no chain pulls with Pull off)
+            if (u.victim == school_snap_->guid)
+                return FightStart::AttacksMe;   // a caster nuking the bot from range
+            return FightStart::Ongoing;
+        }
+    // Not in sight of the snapshot: out of combat nothing says it fights already; in combat it is taken as the bot's own fight.
+    return in_combat ? FightStart::AttacksMe : FightStart::New;
+}
+
 bool BotIntentEmitter::aoe_denied(uint32 spell_id) const
 {
-    if (!school_snap_ || !school_snap_->aoe_denied || !spell_id)
+    // The owner's "aoe off" (snapshot), or a self bot's player who switched the aoe feature off (SelfControl::Aoe), or the area
+    // threat of a self bot tank whose player keeps it (SelfControl::AoeAggro).
+    if (!school_snap_ || !spell_id)
+        return false;
+    bool const tank_area_kept = !self_allows(SelfControl::AoeAggro) &&
+        IsTankSpec(school_snap_->identity.cls, uint16(school_snap_->identity.spec));
+    if (!(school_snap_->aoe_denied || !self_allows(SelfControl::Aoe) || tank_area_kept))
         return false;
     SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
     if (!si)
@@ -454,7 +606,58 @@ bool BotIntentEmitter::sync_school_hold(ObjectGuid victim)
     return start_attack(victim);
 }
 
-bool BotIntentEmitter::start_attack(ObjectGuid target)
+// [victim_trace] One line each time a rule starts the attack on another target than the bot's victim, or stops it, while the bot is in
+// combat: the source line that emitted it, the victim it had and the last rule. A bear tank in Ragefire Chasm switched between two mobs and
+// dropped the swing about five times a second for five seconds (botfix-1206 AFTER, Nimbra: "attacks Molten Elemental", "attacks
+// Earthborer", "stops attacking Earthborer" in every 0.2 s), and nothing in the log said which rules did it: [attack_start] is paced per
+// target, and most stop paths write nothing. Paced per bot, line, kind and target (3 s), so a flip-flop shows each of its sides.
+void BotIntentEmitter::trace_victim(char const* what, ObjectGuid target, std::source_location const& where) const
+{
+    if (!ai_ || !school_snap_ || !school_snap_->vitals.in_combat)
+        return;
+    ObjectGuid const victim = school_snap_->combat.victim;
+    if (target == victim)
+        return;
+    std::string_view file = where.file_name();
+    if (size_t const slash = file.find_last_of("/\\"); slash != std::string_view::npos)
+        file.remove_prefix(slash + 1);
+    uint32 const now = school_snap_->published_at_ms;
+    uint64_t const key = (school_snap_->guid.GetCounter() << 32) ^ (uint64_t(where.line()) << 8) ^ (uint64_t(what[1]) << 4) ^
+                         (target.GetCounter() * 0x9E3779B97F4A7C15ull);
+    {
+        static std::mutex sMutex;
+        static std::unordered_map<uint64_t, uint32> sLast;
+        std::lock_guard<std::mutex> lock(sMutex);
+        if (sLast.size() > 8192)
+            sLast.clear();
+        uint32& last = sLast[key];
+        if (last && now - last < 3000u)
+            return;
+        last = now ? now : 1u;
+    }
+    auto entry_of = [this](ObjectGuid g) -> uint32
+    {
+        if (g.IsEmpty())
+            return 0u;
+        for (NearbyUnit const& u : school_snap_->combat.nearby_enemies)
+            if (u.guid == g)
+                return u.entry;
+        return g.GetEntry();
+    };
+    TC_LOG_INFO("playerbot.v2", "[victim_trace] {} {} {} (entry {}) from {}:{}; victim {} (entry {}); last rule {}",
+                school_snap_->identity.name, what, target.IsEmpty() ? std::string("-") : target.ToString(), entry_of(target), file, where.line(),
+                victim.IsEmpty() ? std::string("none") : victim.ToString(), entry_of(victim), ai_->last_rule_fired() ? ai_->last_rule_fired() : "none");
+}
+
+bool BotIntentEmitter::stop_attack(bool clear_ghost_combat, std::source_location where)
+{
+    bool const pushed = emit(StopAttackIntent{clear_ghost_combat});
+    if (pushed && school_snap_ && !school_snap_->combat.victim.IsEmpty())
+        trace_victim("stops", ObjectGuid::Empty, where);
+    return pushed;
+}
+
+bool BotIntentEmitter::start_attack(ObjectGuid target, std::source_location where)
 {
     // Per-target lockout against the StartAttack ServerRefused loop. See
     // BotAI::kStartAttackLockoutMs. The lockout is set by the executor
@@ -486,6 +689,36 @@ bool BotIntentEmitter::start_attack(ObjectGuid target)
         bool const named = (ro.script_names_target() && target == ro.script_focus) || target == ro.attack_target;
         if (!named && std::find(ro.forbidden_targets.begin(), ro.forbidden_targets.end(), target) != ro.forbidden_targets.end())
             return false;
+    }
+    // A mob the led melee bot's chase leash keeps it from walking after (BotAI::chase_leashed): the gap-close would drop it again on the
+    // next tick, so no rule opens on it. It comes to the group, or the group goes to it.
+    if (ai_ && school_snap_ && ai_->chase_leashed(target, school_snap_->published_at_ms))
+    {
+        static std::mutex sLeashLogMutex;
+        static std::unordered_map<uint64_t, uint32_t> sLeashLog;
+        uint32_t const now = school_snap_->published_at_ms;
+        uint64_t const key = (school_snap_->guid.GetCounter() << 24) ^ target.GetCounter();
+        bool log_now = false;
+        {
+            std::lock_guard<std::mutex> lock(sLeashLogMutex);
+            if (sLeashLog.size() > 4096)
+                sLeashLog.clear();
+            uint32_t& last = sLeashLog[key];
+            if (!last || now - last > 5000u)
+            {
+                last = now ? now : 1u;
+                log_now = true;
+            }
+        }
+        if (log_now)
+        {
+            std::string_view file = where.file_name();
+            if (size_t const slash = file.find_last_of("/\\"); slash != std::string_view::npos)
+                file.remove_prefix(slash + 1);
+            TC_LOG_INFO("playerbot.v2", "[companion_leash] {} does not open on {}: beyond the chase leash of the player it follows (from {}:{})",
+                        school_snap_->identity.name, target.ToString(), file, where.line());
+        }
+        return false;
     }
     uint8 avoid = 0;
     if (school_snap_)
@@ -529,7 +762,43 @@ bool BotIntentEmitter::start_attack(ObjectGuid target)
         }
         return false;
     }
+    // Outside the raid's school hints the same holds for any mob the snapshot sees taking no damage of any school
+    // (NearbyUnit::damage_immune): the warded Blackthorne Pact in Hyjal, a bubbled or banished mob. Every engage path starts its
+    // attack here (grind, quest kill, pull, the combat state's own picks), so no rule opens on one. Hyjal, dev 2026-12-06: bots
+    // attacked the same warded cultist over and over (one bot 17 times) and died, 54 deaths in 15 minutes.
+    if (school_snap_)
+    {
+        auto immune_in = [&](std::vector<NearbyUnit> const& units)
+        {
+            return std::any_of(units.begin(), units.end(), [&](NearbyUnit const& u) { return u.guid == target && u.damage_immune; });
+        };
+        if (immune_in(school_snap_->combat.attackers) || immune_in(school_snap_->combat.nearby_enemies))
+        {
+            static std::mutex sImmuneLogMutex;
+            static std::unordered_map<uint64_t, uint32_t> sImmuneLog;
+            uint64_t const ikey = (school_snap_->guid.GetCounter() << 24) ^ target.GetCounter();
+            uint32_t const inow = school_snap_->published_at_ms;
+            bool log_now = false;
+            {
+                std::lock_guard<std::mutex> lock(sImmuneLogMutex);
+                if (sImmuneLog.size() > 4096)
+                    sImmuneLog.clear();
+                uint32_t& at = sImmuneLog[ikey];
+                if (!at || inow - at > 60000u)
+                {
+                    at = inow ? inow : 1u;
+                    log_now = true;
+                }
+            }
+            if (log_now)
+                TC_LOG_INFO("playerbot.v2", "[damage_immune] {} on {}: it takes no damage of any school -> not attacking it (last rule {})",
+                    school_snap_->identity.name, target.ToString(), ai_ && ai_->last_rule_fired() ? ai_->last_rule_fired() : "?");
+            return false;
+        }
+    }
     const bool pushed = emit(StartAttackIntent{target, avoid});
+    if (pushed)
+        trace_victim("starts", target, where);
     if (pushed && ai_ && school_snap_)
     {
         static std::mutex sOpenLogMutex;
@@ -577,8 +846,49 @@ bool BotIntentEmitter::move_already_emitted(float x, float y, float z) const
     return ai_ && ai_->move_to_recently_emitted(x, y, z, GameTime::GetGameTimeMS());
 }
 
-bool BotIntentEmitter::move_to(float x, float y, float z, bool run, bool direct, bool drop, bool follow_drop)
+bool BotIntentEmitter::move_to(float x, float y, float z, bool run, bool direct, bool drop, bool follow_drop, float max_walk)
 {
+    // A self bot whose player walks himself (SelfControl::Move off): no move, and none of the dedup / refusal bookkeeping below,
+    // which would mark a reachable spot as refused.
+    if (ai_ && !ai_->self_allows(SelfControl::Move))
+        return false;
+    // A self bot whose client has just been handed a corpse's loot window stands still for a few seconds while the client takes it.
+    // The bot opens the party loot window and leaves it to the client (PlayerbotAPI::LootCorpse); walking off at once made the
+    // client's item requests come too late and the server refused them as too far (loot error 4): selfbot-loot r5 on GM Island
+    // (2026-12-02), 14 copper taken, the item refused, the bot already 30 y away. Only for a few seconds: a window the player leaves
+    // open (an item left on it) held the bot for good, and it never walked to the next corpse (selfbot-loot r6, kill 2). The client
+    // closes the window itself once the character walks out of reach. In combat it moves as before.
+    if (school_snap_ && !school_snap_->self_loot_window.IsEmpty() && !school_snap_->vitals.in_combat)
+    {
+        constexpr uint32 kSelfLootHoldMs = 5000u;
+        struct Hold { ObjectGuid window; uint32 since_ms = 0; uint32 logged_ms = 0; };
+        static std::mutex s_mutex;
+        static std::unordered_map<BotId, Hold> s_holds;
+        uint32 const now = GameTime::GetGameTimeMS();
+        bool hold = false, log_it = false;
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            Hold& h = s_holds[bot_id_];
+            if (h.window != school_snap_->self_loot_window)
+            {
+                h.window = school_snap_->self_loot_window;
+                h.since_ms = now;
+                h.logged_ms = 0;
+            }
+            hold = now - h.since_ms < kSelfLootHoldMs;
+            if (hold && h.logged_ms == 0)
+            {
+                h.logged_ms = now ? now : 1u;
+                log_it = true;
+            }
+        }
+        if (log_it)
+            TC_LOG_INFO("playerbot.v2", "[self_loot_hold] bot {} holds still up to {} ms: its client has the loot window of {} open (last rule {})",
+                        bot_id_, kSelfLootHoldMs, school_snap_->self_loot_window.ToString(),
+                        ai_ && ai_->last_rule_fired() ? ai_->last_rule_fired() : "?");
+        if (hold)
+            return false;
+    }
     // A move to the far end of a committed nav-link crossing (DungeonNavLinkHop: a DB traversal link across a real navmesh split)
     // IS that crossing, whichever rule emits it, so it goes as the straight no-pathfind spline. The hop hands its far end back to
     // its caller as the next step, and the callers emit it as a plain move_to: State_InGroup's rejoin of the tank did, and the
@@ -605,7 +915,8 @@ bool BotIntentEmitter::move_to(float x, float y, float z, bool run, bool direct,
         {
             // Why a move_to returned false (pull back "refused" on flat ground, Deadmines 2026-10-15): the dedup, not the navmesh.
             // Per bot: one global throttle was used up by the 300+ dedups of background bots, and the squad's lines never showed.
-            if (ai_->dedup_log_due(now_ms, 1000u))
+            // Once a minute per bot: at once a second it was 76,000 lines an hour on a 500-bot run (stress2fix 12-09).
+            if (ai_->dedup_log_due(now_ms, 60000u))
                 TC_LOG_INFO("playerbot.v2",
                     "[move_to_refused] bot={} dst=({:.1f},{:.1f},{:.1f}) direct={} reason=dedup: a move to within 3 y was emitted in the last 1.5 s",
                     ai_->bot_id(), x, y, z, direct ? 1 : 0);
@@ -642,19 +953,19 @@ bool BotIntentEmitter::move_to(float x, float y, float z, bool run, bool direct,
             }
             return false;
         }
-        const bool pushed = emit(MoveToIntent{x, y, z, run, direct, drop, follow_drop});
+        const bool pushed = emit(MoveToIntent{x, y, z, run, direct, drop, follow_drop, max_walk});
         if (pushed)
             ai_->note_move_to_emitted(x, y, z, now_ms);
         else
         {
-            if (ai_->dedup_log_due(now_ms, 1000u))
+            if (ai_->dedup_log_due(now_ms, 60000u))
                 TC_LOG_INFO("playerbot.v2",
                     "[move_to_refused] bot={} dst=({:.1f},{:.1f},{:.1f}) direct={} reason=intent queue refused the push",
                     ai_->bot_id(), x, y, z, direct ? 1 : 0);
         }
         return pushed;
     }
-    return emit(MoveToIntent{x, y, z, run, direct, drop, follow_drop});
+    return emit(MoveToIntent{x, y, z, run, direct, drop, follow_drop, max_walk});
 }
 
 // The global cooldown a cast of this spell starts, in ms (0 = off the GCD: stances,
